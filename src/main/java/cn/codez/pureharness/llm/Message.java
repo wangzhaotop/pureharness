@@ -15,7 +15,7 @@ import java.util.Map;
  *
  * @author Wangzzz
  * @version 1.0
- * @data 2026/12/7 22:10
+ * @since 2026-12-07
  */
 public record Message(String role, String content, List<ToolCall> toolCalls, String toolCallId) {
 
@@ -29,7 +29,7 @@ public record Message(String role, String content, List<ToolCall> toolCalls, Str
      */
     public Message {
         content = content == null ? "" : content;
-        toolCalls = toolCalls == null ? List.of() : toolCalls;
+        toolCalls = toolCalls == null ? List.of() : List.copyOf(toolCalls);
     }
 
     //四种方法的工厂消息

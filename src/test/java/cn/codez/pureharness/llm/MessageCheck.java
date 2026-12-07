@@ -1,14 +1,11 @@
-package com.codez.pureharness.llm;
-
-import cn.codez.pureharness.llm.Message;
-import cn.codez.pureharness.llm.ToolCall;
+package cn.codez.pureharness.llm;
 
 import java.util.List;
 
 /**
  * @author Wangzzz
  * @version 1.0
- * @data 2026/12/7 23:01
+ * @since 2026-12-07
  */
 public final class MessageCheck {
 

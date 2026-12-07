@@ -9,11 +9,11 @@ import java.util.Map;
  *
  * @author Wangzzz
  * @version 1.0
- * @data 2026/12/7 21:57
+ * @since 2026-12-07
  */
 public final class Wire {
 
-    public Wire() {
+    private Wire() {
     }
 
     @SuppressWarnings("unchecked")

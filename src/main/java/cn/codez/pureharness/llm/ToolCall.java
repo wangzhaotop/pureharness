@@ -12,7 +12,7 @@ import java.util.Map;
  *
  * @author Wangzzz
  * @version 1.0
- * @data 2026/12/7 22:03
+ * @since 2026-12-07
  */
 public record ToolCall(String id , String name , String arguments) {
 
