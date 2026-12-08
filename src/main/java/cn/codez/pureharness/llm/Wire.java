@@ -33,4 +33,13 @@ public final class Wire {
         Object value = map.get(key);
         return value instanceof String s ? s : null;
     }
+
+    static long num(Map<String, Object> map, String key, long fallback) {
+        if (map == null) {
+            return fallback;
+        }
+
+        Object value = map.get(key);
+        return value instanceof Number n ? n.longValue() : fallback;
+    }
 }
