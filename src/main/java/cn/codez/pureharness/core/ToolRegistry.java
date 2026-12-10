@@ -25,8 +25,20 @@ public final class ToolRegistry {
 
     private final Map<String, Tool> tools = new LinkedHashMap<>();
 
+    /**
+     * schemas() 的缓存。
+     * <p>
+     * 工具清单在会话内是固定的，没必要每轮重建。更重要的是：<b>只构建一次，
+     * 序列化出来的字节就一定完全一致</b>——这是命中服务端 prompt cache 的前提。
+     * <p>
+     * 注册新工具时置空，下次调用重新构建。追加在末尾，前面的顺序不受影响，
+     * 已缓存的前缀照样命中。
+     */
+    private List<Map<String, Object>> cachedSchemas;
+
     public ToolRegistry register(Tool tool) {
         tools.put(tool.name(), tool);
+        cachedSchemas = null;   // 工具变了，缓存失效
         return this;
     }
 
@@ -44,6 +56,13 @@ public final class ToolRegistry {
      * 每轮请求都要重新带一次——工具清单不是会话状态，是**每次请求**的一部分。
      */
     public List<Map<String, Object>> schemas() {
+        if (cachedSchemas == null) {
+            cachedSchemas = buildSchemas();
+        }
+        return cachedSchemas;
+    }
+
+    private List<Map<String, Object>> buildSchemas() {
         List<Map<String, Object>> result = new ArrayList<>();
         for (Tool tool : tools.values()) {
             Map<String, Object> function = new LinkedHashMap<>();

@@ -1,6 +1,7 @@
 package cn.codez.pureharness.core;
 
 import cn.codez.pureharness.core.tools.CalculatorTool;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import cn.codez.pureharness.core.tools.GetTimeTool;
 import cn.codez.pureharness.llm.ChatModel;
 import cn.codez.pureharness.llm.ChatResponse;
@@ -73,9 +74,42 @@ public final class ToolsFirstRoundCheck {
         boolean ok = normal.toolCounts.equals(List.of(2, 2))
                 && experimental.toolCounts.equals(List.of(2, 0));
         System.out.println(ok ? "✓ 行为符合预期：默认 2/2，实验 2/0" : "✗ 行为不符合预期");
+
+        // ---------- ④ 工具定义的字节稳定性（缓存的前提） ----------
+        System.out.println();
+        System.out.println("④ 工具定义的字节稳定性");
+        String first = serialize(tools.schemas());
+        String second = serialize(tools.schemas());
+        System.out.println("   第 1 次序列化 " + first.length() + " 字符");
+        System.out.println("   第 2 次序列化 " + second.length() + " 字符");
+        ok &= check("两次序列化字节完全一致", first.equals(second));
+        ok &= check("返回同一个实例，没有重建", tools.schemas() == tools.schemas());
+
+        // 追加工具，前面的前缀必须原样不动
+        ToolRegistry growing = new ToolRegistry().register(new GetTimeTool());
+        String before = serialize(growing.schemas());
+        growing.register(new CalculatorTool());
+        String after = serialize(growing.schemas());
+        String prefix = before.substring(0, before.length() - 1);   // 去掉结尾的 ]
+        System.out.println("   追加工具前 " + before.length() + " 字符，追加后 " + after.length() + " 字符");
+        ok &= check("追加工具后，原前缀一个字节都没变", after.startsWith(prefix));
+
         if (!ok) {
             System.exit(1);
         }
+    }
+
+    private static String serialize(List<Map<String, Object>> schemas) {
+        try {
+            return new ObjectMapper().writeValueAsString(schemas);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static boolean check(String label, boolean condition) {
+        System.out.println((condition ? "  ✓ " : "  ✗ ") + label);
+        return condition;
     }
 
     /** 会记账的假模型：第一轮要工具，第二轮给答案，同时记下每轮收到的工具数。 */
