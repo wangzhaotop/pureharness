@@ -225,19 +225,6 @@ if (tool == null) {
 
 ---
 
-## 和其他项目的关系
-
-灵感来自 [ToyHarness](https://github.com/fuzhengwei/ToyHarness)——一套完整的 Agent 教学工程。
-
-pureharness 的区别：
-
-- **只做 OpenAI 协议**，不追求功能完整，追求每一步都读懂
-- **报文可见**：`--trace` 把每一轮原始 JSON 打出来
-- **JSON 用 Jackson**：协议层才是重点，词法分析不是
-- **零 LLM 依赖**：pom 里只有 Jackson 一个第三方库
-
----
-
 ## License
 
 MIT
