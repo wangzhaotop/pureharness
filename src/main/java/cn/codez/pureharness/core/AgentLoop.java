@@ -34,6 +34,9 @@ public final class AgentLoop {
     private final Consumer<String> onDelta;
     private final LoopListener listener;
 
+    /** 推理模型的思考通道。推理模型会先吐几十秒思考，再吐正文。 */
+    private Consumer<String> onReasoning = delta -> { };
+
     public AgentLoop(ChatModel model, ToolRegistry tools) {
         this(model, tools, 8);
     }
@@ -50,6 +53,16 @@ public final class AgentLoop {
         this.maxRounds = maxRounds <= 0 ? 8 : maxRounds;
         this.onDelta = onDelta == null ? delta -> { } : onDelta;
         this.listener = listener == null ? LoopListener.NOOP : listener;
+    }
+
+    /**
+     * 接住推理模型的思考增量。
+     * <p>
+     * 不接的话，思考阶段屏幕上什么都不出现——用户会以为卡死了。
+     */
+    public AgentLoop onReasoning(Consumer<String> consumer) {
+        this.onReasoning = consumer == null ? delta -> { } : consumer;
+        return this;
     }
 
     /** 设 system 提示。必须在第一次 run 之前调。 */
@@ -76,7 +89,7 @@ public final class AgentLoop {
 
             // ===== 1. 调模型 =====
             // 每轮都传 tools.schemas()——工具清单是请求的一部分，不是会话状态。
-            ChatResponse response = model.chatStream(history, tools.schemas(), onDelta);
+            ChatResponse response = model.chatStream(history, tools.schemas(), onDelta, onReasoning);
 
             // ===== 2. 模型的回复就是下一条历史消息 =====
             // 这一行是整个 Agent 的支点。想通它，后面全顺。

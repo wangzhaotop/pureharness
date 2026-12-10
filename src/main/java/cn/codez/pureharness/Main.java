@@ -45,7 +45,9 @@ public final class Main {
                 .register(new CalculatorTool());
 
         AgentLoop agent = new AgentLoop(model, tools, 8,
-                delta -> System.out.print(delta), PRINTER);
+                delta -> System.out.print(delta), PRINTER)
+                // 推理模型的思考内容用灰色输出，跟正文区分开
+                .onReasoning(delta -> System.out.print("\033[90m" + delta + "\033[0m"));
         agent.system("你是一个助手。需要查时间或算数时必须调用工具，不要自己心算或猜测。");
 
         System.out.println("pureharness —— 手搓的 Agent Harness");

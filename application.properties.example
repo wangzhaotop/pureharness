@@ -1,0 +1,16 @@
+# 复制成 application.properties 再改。这个文件不会被提交。
+#
+# 优先级：JVM 参数 -Dpureharness.xxx  >  环境变量 PUREHARNESS_XXX  >  本文件  >  代码默认值
+
+# ---------- 方式一：本地网关（Magpie / Ollama / 自建代理），通常不需要 key ----------
+pureharness.base-url=http://127.0.0.1:3425/v1
+pureharness.api-key=
+pureharness.model=codearts/deepseek-v4.1-flash-1017
+
+# ---------- 方式二：直连云端 ----------
+# pureharness.base-url=https://api.deepseek.com/v1
+# pureharness.api-key=sk-xxxxxxxxxxxxxxxx
+# pureharness.model=deepseek-chat
+
+# ---------- 方式三：什么都不配 ----------
+# 自动进入 Mock 模式，不联网也能看到完整的工具调用链路

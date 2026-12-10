@@ -53,9 +53,17 @@ public final class ModelConfig {
         return get("model", "PUREHARNESS_MODEL", DEFAULT_MODEL);
     }
 
-    /** 配了 key 才算配好。 */
+    /**
+     * 配好了吗？
+     * <p>
+     * 两种情况算配好：
+     * <ul>
+     *   <li>有 apiKey —— 直连云端</li>
+     *   <li>base-url 不是默认值 —— 指向本地网关（如 Magpie、Ollama），通常不需要 key</li>
+     * </ul>
+     */
     public static boolean isConfigured() {
-        return !apiKey().isBlank();
+        return !apiKey().isBlank() || !DEFAULT_BASE_URL.equals(baseUrl());
     }
 
     /**
@@ -74,7 +82,7 @@ public final class ModelConfig {
     public static String describe() {
         return isConfigured()
                 ? model() + " @ " + baseUrl()
-                : "Mock 模式（未配置 " + "PUREHARNESS_API_KEY" + "）";
+                : "Mock 模式（未配置 PUREHARNESS_API_KEY，也没指定 base-url）";
     }
 
     private static String get(String key, String envKey, String fallback) {
