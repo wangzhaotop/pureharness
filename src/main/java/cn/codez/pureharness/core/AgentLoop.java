@@ -34,15 +34,6 @@ public final class AgentLoop {
     private final Consumer<String> onDelta;
     private final LoopListener listener;
 
-    /**
-     * 实验开关：只在第一轮带工具，后续轮次不带。
-     * <p>
-     * 默认 false（每轮都带）。打开后第 2 轮起请求体里没有 {@code tools} 字段。
-     * 用途是让你亲眼看到"不带工具"会发生什么——真模型下大概率直接 400，
-     * 或者模型从此不再调工具，只会纯聊天。
-     */
-    private boolean toolsOnlyFirstRound;
-
     public AgentLoop(ChatModel model, ToolRegistry tools) {
         this(model, tools, 8);
     }
@@ -59,12 +50,6 @@ public final class AgentLoop {
         this.maxRounds = maxRounds <= 0 ? 8 : maxRounds;
         this.onDelta = onDelta == null ? delta -> { } : onDelta;
         this.listener = listener == null ? LoopListener.NOOP : listener;
-    }
-
-    /** 打开"只在第一轮带工具"的实验开关。 */
-    public AgentLoop toolsOnlyFirstRound(boolean on) {
-        this.toolsOnlyFirstRound = on;
-        return this;
     }
 
     /** 设 system 提示。必须在第一次 run 之前调。 */
@@ -90,11 +75,8 @@ public final class AgentLoop {
             listener.onRound(round, history.size());
 
             // ===== 1. 调模型 =====
-            // 默认每轮都传 tools.schemas()——工具清单是请求的一部分，不是会话状态。
-            // 打开 toolsOnlyFirstRound 后，第 2 轮起传空列表，用来验证"不带工具会怎样"。
-            boolean withTools = !toolsOnlyFirstRound || round == 1;
-            ChatResponse response = model.chatStream(
-                    history, withTools ? tools.schemas() : List.of(), onDelta);
+            // 每轮都传 tools.schemas()——工具清单是请求的一部分，不是会话状态。
+            ChatResponse response = model.chatStream(history, tools.schemas(), onDelta);
 
             // ===== 2. 模型的回复就是下一条历史消息 =====
             // 这一行是整个 Agent 的支点。想通它，后面全顺。

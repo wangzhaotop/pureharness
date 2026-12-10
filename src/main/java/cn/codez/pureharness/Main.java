@@ -46,11 +46,6 @@ public final class Main {
 
         AgentLoop agent = new AgentLoop(model, tools, 8,
                 delta -> System.out.print(delta), PRINTER);
-        // 实验开关：只在第一轮带工具（默认关闭）
-        if (Arrays.asList(args).contains("--tools-first-round")) {
-            agent.toolsOnlyFirstRound(true);
-            System.out.println("⚠ 实验模式：只在第一轮带工具，后续轮次不带");
-        }
         agent.system("你是一个助手。需要查时间或算数时必须调用工具，不要自己心算或猜测。");
 
         System.out.println("pureharness —— 手搓的 Agent Harness");
