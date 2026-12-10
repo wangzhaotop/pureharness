@@ -17,12 +17,26 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     </properties>
 
-    <!-- 故意先留空：JSON 自己写还是引 Jackson，由你来定 -->
     <dependencies>
+        <!-- 唯一的第三方依赖：JSON 只做搬运工，协议层才是手写的重点 -->
         <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
             <version>2.18.2</version>
         </dependency>
     </dependencies>
+
+    <build>
+        <plugins>
+            <!-- mvn -q exec:java 直接跑 Main -->
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <version>3.5.0</version>
+                <configuration>
+                    <mainClass>cn.codez.pureharness.Main</mainClass>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
 </project>
