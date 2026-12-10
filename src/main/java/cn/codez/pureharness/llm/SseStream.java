@@ -60,7 +60,15 @@ public final class SseStream implements Iterable<String>, AutoCloseable {
             private void advance() {
                 try {
                     String line;
+                    /**
+                     * 这里为什么需要读取一行
+                     * 因为这要不会因为tcp协议中的半包而拆包
+                     */
                     while ((line = reader.readLine()) != null) {
+                        /**
+                         * 流的格式是这样的
+                         * data: {"choices":[{"delta":{"content":"能"}}]}\n\n
+                         */
                         if (line.isEmpty() || line.startsWith(":")) {
                             continue;   // 空行 = 事件边界；冒号开头 = 注释/心跳
                         }

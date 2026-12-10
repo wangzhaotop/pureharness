@@ -2,7 +2,8 @@ target/
 *.class
 *.jar
 .idea/
+.openidea/
 *.iml
 .vscode/
 .DS_Store
-application.yml
+application.properties

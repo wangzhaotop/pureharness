@@ -116,6 +116,7 @@ public final class OpenAiChatModel implements ChatModel {
 
         try (SseStream sse = postSse(body)) {
             for (String payload : sse) {
+                Trace.chunk(payload);
                 // [DONE] 不是 JSON，别丢给解析器
                 if (payload.isEmpty() || "[DONE]".equals(payload)) {
                     continue;
@@ -248,8 +249,10 @@ public final class OpenAiChatModel implements ChatModel {
 
     /** 一问一答。 */
     private String postJson(Map<String, Object> body) {
-        HttpRequest request = requestBuilder(body, "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(toJson(body), StandardCharsets.UTF_8))
+        String json = toJson(body);
+        Trace.request(baseUrl + endpoint, json);
+        HttpRequest request = requestBuilder("application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8))
                 .build();
 
         HttpResponse<String> response;
@@ -263,15 +266,19 @@ public final class OpenAiChatModel implements ChatModel {
         }
 
         if (response.statusCode() / 100 != 2) {
+            Trace.response(response.body());   // 出错时更要看原文
             throw new LlmException(response.statusCode(), response.body());
         }
+        Trace.response(response.body());
         return response.body();
     }
 
     /** 一问多答。返回惰性流，必须 try-with-resources 关闭。 */
     private SseStream postSse(Map<String, Object> body) {
-        HttpRequest request = requestBuilder(body, "text/event-stream")
-                .POST(HttpRequest.BodyPublishers.ofString(toJson(body), StandardCharsets.UTF_8))
+        String json = toJson(body);
+        Trace.request(baseUrl + endpoint, json);
+        HttpRequest request = requestBuilder("text/event-stream")
+                .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8))
                 .build();
 
         HttpResponse<InputStream> response;
@@ -297,7 +304,7 @@ public final class OpenAiChatModel implements ChatModel {
         return new SseStream(response.body());
     }
 
-    private HttpRequest.Builder requestBuilder(Map<String, Object> body, String accept) {
+    private HttpRequest.Builder requestBuilder(String accept) {
         HttpRequest.Builder builder = HttpRequest.newBuilder()
                 .uri(URI.create(baseUrl + endpoint))
                 .timeout(timeout)

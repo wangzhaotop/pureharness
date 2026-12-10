@@ -1,0 +1,111 @@
+package cn.codez.pureharness.llm;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Properties;
+
+/**
+ * 配置层。把 baseUrl / apiKey / model 从代码里挪出去。
+ * <p>
+ * 读取优先级（前面的赢）：
+ * <ol>
+ *   <li>JVM 参数：{@code -Dpureharness.api-key=sk-xxx}</li>
+ *   <li>环境变量：{@code PUREHARNESS_API_KEY}</li>
+ *   <li>工作目录下的 {@code application.properties}</li>
+ *   <li>代码里的默认值</li>
+ * </ol>
+ * <p>
+ * 为什么是这个顺序：命令行参数最临时（一次运行），环境变量次之（一次终端会话），
+ * 配置文件最持久。越临时的优先级越高，符合直觉。
+ * <p>
+ * {@link #create()} 在没有 apiKey 时返回 {@link MockChatModel}——
+ * 这样项目克隆下来不配任何东西就能跑。
+ *
+ * @author Wangzzz
+ * @version 1.0
+ * @since 2026-12-10
+ */
+public final class ModelConfig {
+
+    /** DeepSeek 的 OpenAI 兼容地址，便宜好用，适合练手。 */
+    public static final String DEFAULT_BASE_URL = "https://api.deepseek.com/v1";
+    public static final String DEFAULT_MODEL = "deepseek-chat";
+
+    private static final String PROPERTIES_FILE = "application.properties";
+
+    /** 配置文件只读一次。 */
+    private static Properties cached;
+
+    private ModelConfig() {
+    }
+
+    public static String baseUrl() {
+        return get("base-url", "PUREHARNESS_BASE_URL", DEFAULT_BASE_URL);
+    }
+
+    public static String apiKey() {
+        return get("api-key", "PUREHARNESS_API_KEY", "");
+    }
+
+    public static String model() {
+        return get("model", "PUREHARNESS_MODEL", DEFAULT_MODEL);
+    }
+
+    /** 配了 key 才算配好。 */
+    public static boolean isConfigured() {
+        return !apiKey().isBlank();
+    }
+
+    /**
+     * 造一个能用的模型。
+     * <p>
+     * 没配 key → Mock（开箱即跑）；配了 key → 真实模型 + 自动重试。
+     */
+    public static ChatModel create() {
+        if (!isConfigured()) {
+            return new MockChatModel();
+        }
+        return new RetryingChatModel(new OpenAiChatModel(baseUrl(), apiKey(), model()));
+    }
+
+    /** 一行摘要，启动时打印用。 */
+    public static String describe() {
+        return isConfigured()
+                ? model() + " @ " + baseUrl()
+                : "Mock 模式（未配置 " + "PUREHARNESS_API_KEY" + "）";
+    }
+
+    private static String get(String key, String envKey, String fallback) {
+        String value = System.getProperty("pureharness." + key);
+        if (isBlank(value)) {
+            value = System.getenv(envKey);
+        }
+        if (isBlank(value)) {
+            value = properties().getProperty("pureharness." + key);
+        }
+        return isBlank(value) ? fallback : value.strip();
+    }
+
+    private static Properties properties() {
+        if (cached != null) {
+            return cached;
+        }
+        Properties properties = new Properties();
+        Path path = Path.of(PROPERTIES_FILE);
+        if (Files.exists(path)) {
+            try (InputStream in = Files.newInputStream(path)) {
+                properties.load(in);
+            } catch (IOException ignored) {
+                // 配置文件坏了不该让程序起不来，退回默认值
+            }
+        }
+        cached = properties;
+        return cached;
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
+    }
+}
