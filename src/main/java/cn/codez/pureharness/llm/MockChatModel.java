@@ -1,10 +1,13 @@
 package cn.codez.pureharness.llm;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 不联网的假模型。没有 API Key 也能把整条链路跑起来。
@@ -24,6 +27,9 @@ import java.util.function.Consumer;
  * @since 2026-12-10
  */
 public final class MockChatModel implements ChatModel {
+
+    /** 从问句里抠出算式，例如 "365*24*3600"。 */
+    private static final Pattern EXPRESSION = Pattern.compile("[0-9][0-9+\\-*/().\\s]{4,}");
 
     private final String name;
     private final Deque<ChatResponse> script = new ArrayDeque<>();
@@ -50,6 +56,13 @@ public final class MockChatModel implements ChatModel {
         return this;
     }
 
+    /** 排一条"一次要调多个工具"的回复（并行调用）。 */
+    public MockChatModel thenToolCalls(ToolCall... calls) {
+        Message message = new Message(Message.ASSISTANT, "", List.of(calls), null);
+        script.add(new ChatResponse(message, Usage.ZERO, "tool_calls"));
+        return this;
+    }
+
     /** 还剩几条剧本。 */
     public int remaining() {
         return script.size();
@@ -62,12 +75,52 @@ public final class MockChatModel implements ChatModel {
 
     @Override
     public ChatResponse chat(List<Message> messages, List<Map<String, Object>> tools) {
-        ChatResponse next = script.poll();
-        if (next != null) {
-            return next;
+        ChatResponse scripted = script.poll();
+        if (scripted != null) {
+            return scripted;
         }
-        return new ChatResponse(Message.assistant("（mock）你说的是：" + lastUser(messages)),
-                Usage.ZERO, "stop");
+
+        // 剧本用完了，按规则"演"一下——协议是真的，智能是演的
+        Message last = messages.isEmpty() ? null : messages.get(messages.size() - 1);
+        if (last != null && Message.TOOL.equals(last.role())) {
+            // 刚收到工具结果 → 收尾
+            return new ChatResponse(Message.assistant(summarize(messages)), Usage.ZERO, "stop");
+        }
+        return decide(lastUser(messages));
+    }
+
+    /** 简单规则：问时间就调 get_time，看到算式就调 calculator，都不像就回声。 */
+    private ChatResponse decide(String question) {
+        List<ToolCall> calls = new ArrayList<>();
+
+        if (question.contains("几点") || question.contains("时间") || question.contains("日期")
+                || question.contains("星期") || question.contains("几号")) {
+            calls.add(new ToolCall("mock_time", "get_time", "{}"));
+        }
+
+        Matcher matcher = EXPRESSION.matcher(question);
+        if (matcher.find()) {
+            String expression = matcher.group().strip();
+            if (expression.matches(".*[+\\-*/].*")) {
+                calls.add(new ToolCall("mock_calc", "calculator",
+                        "{\"expression\":\"" + expression + "\"}"));
+            }
+        }
+
+        if (!calls.isEmpty()) {
+            return new ChatResponse(new Message(Message.ASSISTANT, "", calls, null),
+                    Usage.ZERO, "tool_calls");
+        }
+        return new ChatResponse(Message.assistant("（mock）你说的是：" + question), Usage.ZERO, "stop");
+    }
+
+    /** 把最后一串 tool 结果拼成一句话。 */
+    private static String summarize(List<Message> messages) {
+        List<String> results = new ArrayList<>();
+        for (int i = messages.size() - 1; i >= 0 && Message.TOOL.equals(messages.get(i).role()); i--) {
+            results.add(0, messages.get(i).content());
+        }
+        return "（mock）" + String.join("；", results);
     }
 
     /**
