@@ -1,0 +1,126 @@
+package cn.codez.pureharness.core.tools;
+
+import cn.codez.pureharness.core.AgentLoop;
+import cn.codez.pureharness.core.Args;
+import cn.codez.pureharness.core.Compactor;
+import cn.codez.pureharness.core.LoopListener;
+import cn.codez.pureharness.core.Schema;
+import cn.codez.pureharness.core.TokenEstimator;
+import cn.codez.pureharness.core.Tool;
+import cn.codez.pureharness.core.ToolRegistry;
+import cn.codez.pureharness.core.Workspace;
+import cn.codez.pureharness.llm.ChatModel;
+
+import java.util.Map;
+
+/**
+ * 子代理：派一个独立上下文的迷你 agent 去干活，只把结论带回来。
+ * <p>
+ * <b>解决什么问题</b>：让它调研一个项目，主 agent 自己读 20 个文件——主上下文里
+ * 塞满了源码细节，你后面问什么都答不准，而且几万 token 一直挂着。
+ * <p>
+ * 有了子代理：
+ * <pre>
+ * 主 Agent（干净）
+ *    └── 派生 子 Agent（独立 history，读 20 个文件）
+ *           └── 只返回一句结论
+ * </pre>
+ * 主上下文里只多一条 tool 消息。
+ * <p>
+ * <b>和压缩的关系</b>：压缩是事后补救（已经脏了再洗），子代理是事前隔离（根本不脏）。
+ * <p>
+ * <b>三条硬约束</b>：
+ * <ol>
+ *   <li><b>只给只读工具</b>——子代理不该改任何文件，所以工具集里没有 {@code fs_write}</li>
+ *   <li><b>不能递归</b>——它的工具集里没有 {@code task} 自己，否则会无限套娃</li>
+ *   <li><b>上下文隔离</b>——每次调用都是全新的 history，它看不到主对话</li>
+ * </ol>
+ * 第 3 条有个副作用：{@code prompt} 必须写得**自包含**，否则子代理一脸懵。
+ * 这个要求写在工具描述里，让模型自己注意。
+ *
+ * @author Wangzzz
+ * @version 1.0
+ * @since 2026-12-11
+ */
+public final class SubAgentTool implements Tool {
+
+    /** 子代理最多转几轮。它上下文更短命，钻牛角尖的代价更大。 */
+    private static final int DEFAULT_MAX_ROUNDS = 6;
+
+    /** 子代理的压缩阈值。比主 agent 低——它的历史通常几轮就结束。 */
+    private static final int SUB_COMPACT_TOKENS = 16000;
+
+    /** 子代理压缩时保留几条原文。 */
+    private static final int SUB_KEEP_RECENT = 4;
+
+    private final ChatModel model;
+    private final Workspace workspace;
+    private final int maxRounds;
+    private final LoopListener listener;
+
+    public SubAgentTool(ChatModel model, Workspace workspace) {
+        this(model, workspace, DEFAULT_MAX_ROUNDS, LoopListener.NOOP);
+    }
+
+    public SubAgentTool(ChatModel model, Workspace workspace, int maxRounds, LoopListener listener) {
+        if (model == null) {
+            throw new IllegalArgumentException("model 不能为空");
+        }
+        this.model = model;
+        this.workspace = workspace;
+        this.maxRounds = maxRounds <= 0 ? DEFAULT_MAX_ROUNDS : maxRounds;
+        this.listener = listener == null ? LoopListener.NOOP : listener;
+    }
+
+    @Override
+    public String name() {
+        return "task";
+    }
+
+    @Override
+    public String description() {
+        return "派一个独立的子代理去做调研类任务（读代码、找文件、搜内容、跑只读命令），"
+                + "它有自己的上下文，只把结论带回来。适合'要读很多文件才能回答'的问题，"
+                + "这样你的主上下文不会被源码细节塞满。简单的单文件读取不要用它，直接 fs_read 更快。";
+    }
+
+    @Override
+    public Map<String, Object> parameters() {
+        return Schema.object()
+                .string("prompt", "交给子代理的任务描述。它看不到当前对话，所以必须自包含："
+                        + "把要找什么、看哪些文件、要回答什么都说清楚", true)
+                .build();
+    }
+
+    @Override
+    public String execute(Map<String, Object> args) {
+        String prompt = Args.require(args, "prompt");
+
+        // 只读工具集：没有 fs_write，也没有 task 自己（防递归）
+        ToolRegistry readOnlyTools = new ToolRegistry()
+                .register(new FsReadTool(workspace))
+                .register(new FsGlobTool(workspace))
+                .register(new FsGrepTool(workspace))
+                .register(new RunCommandTool(workspace));
+
+        AgentLoop sub = new AgentLoop(model, readOnlyTools, maxRounds, delta -> { }, listener)
+                .system("""
+                        你是一个调研助手。只用只读工具查资料，不要尝试修改任何文件——
+                        你没有写文件的工具。
+
+                        查完之后用简洁的中文给出结论：
+                        - 直接说结论，不要复述你的查找过程
+                        - 涉及数字、文件路径、代码位置时给具体值
+                        - 查不到就说查不到，不要编
+                        """)
+                .compactor(new Compactor(model, SUB_COMPACT_TOKENS, SUB_KEEP_RECENT));
+
+        String answer = sub.run(prompt);
+
+        // 把"这次调研花了多少"一并带回去，主代理（和你）能看见子代理的代价
+        int messages = sub.history().size();
+        int tokens = TokenEstimator.estimate(sub.history());
+        return answer + "\n\n（子代理用了 " + messages + " 条消息，约 " + tokens + " token，"
+                + "这些细节不会进入你的上下文）";
+    }
+}

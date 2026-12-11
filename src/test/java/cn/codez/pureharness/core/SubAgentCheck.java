@@ -1,0 +1,237 @@
+package cn.codez.pureharness.core;
+
+import cn.codez.pureharness.core.tools.SubAgentTool;
+import cn.codez.pureharness.llm.ChatModel;
+import cn.codez.pureharness.llm.ChatResponse;
+import cn.codez.pureharness.llm.Message;
+import cn.codez.pureharness.llm.MockChatModel;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
+
+/**
+ * 子代理验收。要证明三件事：
+ * <ol>
+ *   <li><b>上下文隔离</b>——子代理读的一堆东西不进主上下文，主上下文只多一条 tool 消息</li>
+ *   <li><b>只读</b>——子代理拿不到 fs_write</li>
+ *   <li><b>不递归</b>——子代理拿不到 task 自己</li>
+ * </ol>
+ *
+ * @author Wangzzz
+ * @version 1.0
+ * @since 2026-12-11
+ */
+public final class SubAgentCheck {
+
+    private static int passed;
+    private static int failed;
+
+    private SubAgentCheck() {
+    }
+
+    public static void main(String[] args) throws Exception {
+        Path temp = Files.createTempDirectory("pureharness-subagent");
+        try {
+            Files.writeString(temp.resolve("a.txt"), "hello\n");
+            Workspace workspace = new Workspace(temp);
+
+            System.out.println("SubAgentCheck —— 子代理");
+            System.out.println("临时工作区：" + temp);
+            System.out.println();
+
+            testIsolation(workspace);
+            testReadOnly(workspace);
+            testNoRecursion(workspace);
+        } finally {
+            deleteRecursively(temp);
+        }
+
+        System.out.println();
+        System.out.println("结果：" + passed + " 通过, " + failed + " 失败");
+        if (failed > 0) {
+            System.exit(1);
+        }
+    }
+
+    /** ① 子代理干完活，主上下文只多一条 tool 消息。 */
+    private static void testIsolation(Workspace workspace) {
+        System.out.println("① 上下文隔离");
+
+        Router router = new Router(
+                new MockChatModel()
+                        .thenToolCall("c1", "task", "{\"prompt\":\"看看 a.txt 里有什么\"}")
+                        .thenReply("a.txt 里是 hello"),
+                new MockChatModel()
+                        .thenToolCall("s1", "fs_read", "{\"path\":\"a.txt\"}")
+                        .thenReply("a.txt 的内容是 hello"));
+
+        ToolRegistry mainTools = new ToolRegistry()
+                .register(new SubAgentTool(router, workspace));
+
+        AgentLoop main = new AgentLoop(router, mainTools, 5);
+        String answer = main.run("a.txt 里有什么");
+
+        List<Message> history = main.history();
+        for (int i = 0; i < history.size(); i++) {
+            Message m = history.get(i);
+            String preview = m.content().lines().findFirst().orElse("");
+            System.out.println("   [" + i + "] " + m.role() + "  "
+                    + (preview.length() > 60 ? preview.substring(0, 60) + "…" : preview));
+        }
+
+        check("主代理拿到最终回答", "a.txt 里是 hello".equals(answer));
+        check("主历史只有 4 条（user / assistant / tool / assistant）", history.size() == 4);
+        check("主历史里只有一条 tool 消息",
+                history.stream().filter(m -> Message.TOOL.equals(m.role())).count() == 1);
+
+        String toolResult = history.stream()
+                .filter(m -> Message.TOOL.equals(m.role()))
+                .findFirst().map(Message::content).orElse("");
+        check("tool 结果是子代理的结论", toolResult.contains("a.txt 的内容是 hello"));
+        check("带上了子代理的开销统计", toolResult.contains("子代理用了"));
+        check("子代理读到的带行号原文没进主上下文",
+                !toolResult.contains("    1| hello"));
+
+        // 主代理自己只调了 1 次模型（另外 2 次是子代理的）
+        check("主代理调用次数 = 2", router.mainCalls == 2);
+        check("子代理调用次数 = 2", router.subCalls == 2);
+    }
+
+    /** ② 子代理拿不到写文件工具。 */
+    private static void testReadOnly(Workspace workspace) {
+        System.out.println();
+        System.out.println("② 子代理只读：拿不到 fs_write");
+
+        RecordingModel sub = new RecordingModel(new MockChatModel()
+                .thenToolCall("s1", "fs_write", "{\"path\":\"a.txt\",\"content\":\"改掉\"}")
+                .thenReply("我改不了"));
+
+        Router router = new Router(
+                new MockChatModel()
+                        .thenToolCall("c1", "task", "{\"prompt\":\"把 a.txt 改成 bye\"}")
+                        .thenReply("子代理说改不了"),
+                sub);
+
+        AgentLoop main = new AgentLoop(router,
+                new ToolRegistry().register(new SubAgentTool(router, workspace)), 5);
+        main.run("把 a.txt 改成 bye");
+
+        String subToolResult = sub.toolResults().stream().findFirst().orElse("");
+        System.out.println("   子代理收到的工具结果：" + subToolResult);
+        check("子代理被拒绝", subToolResult.contains("不存在名为 fs_write 的工具"));
+    }
+
+    /** ③ 子代理拿不到 task 自己，不会无限套娃。 */
+    private static void testNoRecursion(Workspace workspace) {
+        System.out.println();
+        System.out.println("③ 子代理不能递归");
+
+        RecordingModel sub = new RecordingModel(new MockChatModel()
+                .thenToolCall("s1", "task", "{\"prompt\":\"再派一个\"}")
+                .thenReply("我派不了"));
+
+        Router router = new Router(
+                new MockChatModel()
+                        .thenToolCall("c1", "task", "{\"prompt\":\"派个子代理再派一个\"}")
+                        .thenReply("子代理说派不了"),
+                sub);
+
+        AgentLoop main = new AgentLoop(router,
+                new ToolRegistry().register(new SubAgentTool(router, workspace)), 5);
+        main.run("派个子代理再派一个");
+
+        String subToolResult = sub.toolResults().stream().findFirst().orElse("");
+        System.out.println("   子代理收到的工具结果：" + subToolResult);
+        check("子代理没有 task 工具", subToolResult.contains("不存在名为 task 的工具"));
+    }
+
+    // ============================================================
+    // 测试替身
+    // ============================================================
+
+    /** 按 system 提示区分"主代理"和"子代理"，各自喂不同的剧本。 */
+    private static final class Router implements ChatModel {
+
+        private final MockChatModel mainScript;
+        private final ChatModel subScript;
+        private int mainCalls;
+        private int subCalls;
+
+        Router(MockChatModel mainScript, ChatModel subScript) {
+            this.mainScript = mainScript;
+            this.subScript = subScript;
+        }
+
+        @Override
+        public String modelName() {
+            return "router";
+        }
+
+        @Override
+        public ChatResponse chat(List<Message> messages, List<Map<String, Object>> tools) {
+            boolean isSub = messages.stream().anyMatch(m ->
+                    Message.SYSTEM.equals(m.role()) && m.content().contains("调研助手"));
+            if (isSub) {
+                subCalls++;
+                return subScript.chat(messages, tools);
+            }
+            mainCalls++;
+            return mainScript.chat(messages, tools);
+        }
+    }
+
+    /** 记账：把每次收到的 tool 消息内容留下来，方便断言"子代理到底拿到了什么"。 */
+    private static final class RecordingModel implements ChatModel {
+
+        private final MockChatModel script;
+        private final List<String> toolResults = new ArrayList<>();
+
+        RecordingModel(MockChatModel script) {
+            this.script = script;
+        }
+
+        List<String> toolResults() {
+            return toolResults;
+        }
+
+        @Override
+        public String modelName() {
+            return "recording";
+        }
+
+        @Override
+        public ChatResponse chat(List<Message> messages, List<Map<String, Object>> tools) {
+            messages.stream()
+                    .filter(m -> Message.TOOL.equals(m.role()))
+                    .forEach(m -> toolResults.add(m.content()));
+            return script.chat(messages, tools);
+        }
+    }
+
+    private static void deleteRecursively(Path path) {
+        try (Stream<Path> stream = Files.walk(path)) {
+            stream.sorted(Comparator.reverseOrder()).forEach(p -> {
+                try {
+                    Files.deleteIfExists(p);
+                } catch (Exception ignored) {
+                }
+            });
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static void check(String label, boolean condition) {
+        if (condition) {
+            passed++;
+            System.out.println("  ✓ " + label);
+        } else {
+            failed++;
+            System.out.println("  ✗ " + label);
+        }
+    }
+}

@@ -16,6 +16,7 @@ import cn.codez.pureharness.core.tools.FsReadTool;
 import cn.codez.pureharness.core.tools.FsWriteTool;
 import cn.codez.pureharness.core.tools.GetTimeTool;
 import cn.codez.pureharness.core.tools.RunCommandTool;
+import cn.codez.pureharness.core.tools.SubAgentTool;
 import cn.codez.pureharness.llm.ChatModel;
 import cn.codez.pureharness.llm.LlmException;
 import cn.codez.pureharness.llm.Message;
@@ -80,7 +81,9 @@ public final class Main {
                 .register(new FsGlobTool(workspace))
                 .register(new FsGrepTool(workspace))
                 .register(new FsWriteTool(workspace))
-                .register(new RunCommandTool(workspace));
+                .register(new RunCommandTool(workspace))
+                // 子代理：独立上下文做调研，只把结论带回来
+                .register(new SubAgentTool(model, workspace, 6, SUB_PRINTER));
 
         Compactor compactor = new Compactor(model,
                 ModelConfig.compactThreshold(), ModelConfig.compactKeepRecent());
@@ -174,6 +177,33 @@ public final class Main {
         public void onTruncate(int before, int after) {
             System.out.println();
             System.out.println("  ⚠ 连续压缩失败，已强制截断：" + before + " 条 → " + after + " 条");
+        }
+    };
+
+    /** 子代理的输出缩进两层，跟主代理区分开。 */
+    private static final LoopListener SUB_PRINTER = new LoopListener() {
+
+        @Override
+        public void onRound(int round, int historySize) {
+            System.out.println();
+            System.out.println("    ↳ 子代理第 " + round + " 轮");
+        }
+
+        @Override
+        public void onToolCall(ToolCall call) {
+            System.out.println("      ⚙ " + call.name() + " " + call.arguments());
+        }
+
+        @Override
+        public void onToolResult(ToolCall call, String result) {
+            String firstLine = result.lines().findFirst().orElse("");
+            System.out.println("      ↩ " + (firstLine.length() > 80
+                    ? firstLine.substring(0, 80) + "…" : firstLine));
+        }
+
+        @Override
+        public void onTruncate(int before, int after) {
+            System.out.println("      ⚠ 子代理历史被截断：" + before + " 条 → " + after + " 条");
         }
     };
 

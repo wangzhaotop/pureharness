@@ -323,4 +323,63 @@ java -cp "target/classes:target/test-classes:$(cat target/cp.txt)" cn.codez.pure
 java -cp "target/classes:target/test-classes:$(cat target/cp.txt)" cn.codez.pureharness.core.ToolSchemaCheck
 ```
 
+## 进阶：让工具去派一个 Agent
+
+到这儿所有工具都是"手"——读、写、搜、跑。还有一个工具是"分身"：`SubAgentTool`。
+
+它自己是个 `Tool`，但执行起来会**新建一个 `AgentLoop`**：
+
+```java
+ToolRegistry readOnlyTools = new ToolRegistry()
+        .register(new FsReadTool(workspace))
+        .register(new FsGlobTool(workspace))
+        .register(new FsGrepTool(workspace))
+        .register(new RunCommandTool(workspace));
+
+AgentLoop sub = new AgentLoop(model, readOnlyTools, 6, delta -> { }, listener)
+        .system("你是一个调研助手...")
+        .compactor(new Compactor(model, 16000, 4));
+
+String answer = sub.run(prompt);
+```
+
+**为什么要这么干**：让它调研一个项目，主 agent 自己读 20 个文件——主上下文塞满了源码细节，你后面问什么都答不准，而且几万 token 一直挂着。派个子代理去读，主上下文里只多一条 `tool` 消息。
+
+真跑起来长这样（主代理的输出缩进两层）：
+
+```
+⚙ 调用 task {"prompt": "调研 llm 包里哪个类最长..."}
+    ↳ 子代理第 1 轮
+      ⚙ fs_glob {"pattern": "**/*.java"}
+      ↩ 匹配 0 个文件：
+    ↳ 子代理第 2 轮
+      ⚙ fs_glob {"pattern": "*.java"}       ← 它自己换了模式重试
+      ↩ 匹配 13 个文件：
+    ↳ 子代理第 3 轮
+      ⚙ run_command {"command": "wc -l ..."}
+    ↳ 子代理第 4 轮
+  ↩ llm 包下共 13 个 .java 文件，最长的是 OpenAiChatModel（343 行）
+（子代理用了 10 条消息，约 1262 token，这些细节不会进入你的上下文）
+```
+
+三条硬约束，缺一条就出事：
+
+| 约束 | 不做会怎样 |
+|---|---|
+| 只给只读工具 | 子代理能改你的代码，而且你看不见它改了什么 |
+| 工具集里没有 `task` 自己 | 无限套娃，一个请求派生出无数个 agent |
+| 每次调用都是全新 history | 隔离就没意义了，等于主上下文多绕一圈 |
+
+第三条有个副作用：`prompt` 必须**自包含**。子代理看不到主对话，你说"把那个文件改一下"，它不知道"那个"是哪个。所以这条要求写进了工具描述里，让模型自己注意。
+
+`SubAgentCheck` 专门验这三条：
+
+```
+① 上下文隔离       主历史只有 4 条，子代理读的原文没进来
+② 只读             错误：不存在名为 fs_write 的工具。可用工具：fs_read, fs_glob, fs_grep, run_command
+③ 不能递归         错误：不存在名为 task 的工具
+```
+
+注意 ②③ 的报错形态——不是"权限不足"，是"**没有这个工具**"。因为工具清单压根没给，模型连尝试的念头都不会有。这比运行时拦截更干净：**不给，比拒绝了再解释更好。**
+
 下一篇，也是最后一篇：把这一切串成一个循环。

@@ -7,10 +7,10 @@
 **不引用任何 LLM 官方 SDK**，从 `java.net.http.HttpClient` 开始写，把"一次对话"拆到字节级别看清。
 
 ```
-32 个类 · 3947 行主代码 · 1665 行自检 · 零 LLM 依赖
+33 个类 · 4103 行主代码 · 1905 行自检 · 零 LLM 依赖
 ```
 
-7 个工具：查时间、四则运算、读文件、找文件、搜内容、写文件、跑只读命令。
+8 个工具：查时间、四则运算、读文件、找文件、搜内容、写文件、跑只读命令，以及**派子代理调研**。
 会话落盘、超阈值自动压缩上下文、报文全程可见。
 
 ---
@@ -85,8 +85,9 @@ pureharness/
 │           ├── FsGlobTool.java       按模式找文件
 │           ├── FsGrepTool.java       正则搜内容
 │           ├── FsWriteTool.java      写文件
-│           └── RunCommandTool.java   跑只读命令（白名单 + 不走 shell）
-├── src/test/java/               10 个自检，全部零依赖、不联网
+│           ├── RunCommandTool.java   跑只读命令（白名单 + 不走 shell）
+│           └── SubAgentTool.java     派子代理（独立上下文，只读，不可递归）
+├── src/test/java/               11 个自检，全部零依赖、不联网
 ├── docs/                        六篇教程（从消息格式到那个循环）
 └── .github/workflows/ci.yml     push 自动跑完 10 个自检
 ```
@@ -260,9 +261,10 @@ java -cp "$CP" cn.codez.pureharness.core.ToolSchemaCheck    # 工具定义字节
 java -cp "$CP" cn.codez.pureharness.core.ToolsCheck         # 沙箱越界 / 命令白名单 / shell 注入
 java -cp "$CP" cn.codez.pureharness.core.CompactorCheck     # token 估算 / 安全切点 / 防抖 / 截断兜底
 java -cp "$CP" cn.codez.pureharness.core.SessionCheck       # 会话落盘往返 / 排序 / 连续失败截断
+java -cp "$CP" cn.codez.pureharness.core.SubAgentCheck      # 上下文隔离 / 只读 / 不可递归
 ```
 
-10 个自检，一共 100+ 条断言。CI 里每次 push 都会跑一遍。
+11 个自检，一共 120+ 条断言。CI 里每次 push 都会跑一遍。
 
 ---
 
@@ -360,6 +362,28 @@ try {
 ```
 
 **顺序很重要**：先 `compact()` 再 `clear()`。反过来一旦失败，历史就全没了。
+
+**子代理：事前隔离，不是事后补救**
+
+压缩解决的是"上下文已经脏了"，子代理解决的是"根本别让它脏"。
+
+```
+主 Agent（干净）
+   └── 派生 子 Agent（独立 history，读 20 个文件）
+          └── 只返回一句结论
+```
+
+主上下文里只多一条 `tool` 消息，带着结论和一行开销统计：
+
+```
+llm 包下共 13 个 .java 文件，最长的是 OpenAiChatModel（343 行）
+（子代理用了 10 条消息，约 1262 token，这些细节不会进入你的上下文）
+```
+
+三条硬约束：**只给只读工具**（没有 `fs_write`）、**不能递归**（工具集里没有 `task` 自己）、
+**每次调用都是全新 history**。
+
+第三条有个副作用：`prompt` 必须自包含，因为子代理看不到主对话。这个要求写在工具描述里。
 
 **压缩要防抖**
 
