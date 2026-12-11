@@ -31,4 +31,8 @@ public interface LoopListener {
     /** 工具执行完，拿到结果（可能是错误信息）。 */
     default void onToolResult(ToolCall call, String result) {
     }
+
+    /** 历史被压缩了：从 before 条变成 after 条。 */
+    default void onCompact(int before, int after) {
+    }
 }

@@ -37,6 +37,9 @@ public final class AgentLoop {
     /** 推理模型的思考通道。推理模型会先吐几十秒思考，再吐正文。 */
     private Consumer<String> onReasoning = delta -> { };
 
+    /** 上下文压缩器。为 null 表示不压缩（历史会一直涨到窗口上限）。 */
+    private Compactor compactor;
+
     public AgentLoop(ChatModel model, ToolRegistry tools) {
         this(model, tools, 8);
     }
@@ -65,6 +68,12 @@ public final class AgentLoop {
         return this;
     }
 
+    /** 挂上压缩器。不挂的话历史会一直涨，最终撞上窗口上限报错。 */
+    public AgentLoop compactor(Compactor compactor) {
+        this.compactor = compactor;
+        return this;
+    }
+
     /** 设 system 提示。必须在第一次 run 之前调。 */
     public AgentLoop system(String prompt) {
         history.add(Message.system(prompt));
@@ -86,6 +95,16 @@ public final class AgentLoop {
 
         for (int round = 1; round <= maxRounds; round++) {
             listener.onRound(round, history.size());
+
+            // ===== 0. 历史太长就先压 =====
+            // 注意压缩只动 messages，tools 是另一个参数，不受影响
+            if (compactor != null && compactor.shouldCompact(history)) {
+                int before = history.size();
+                List<Message> compacted = compactor.compact(history);
+                history.clear();
+                history.addAll(compacted);
+                listener.onCompact(before, history.size());
+            }
 
             // ===== 1. 调模型 =====
             // 每轮都传 tools.schemas()——工具清单是请求的一部分，不是会话状态。

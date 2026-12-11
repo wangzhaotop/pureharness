@@ -53,6 +53,16 @@ public final class ModelConfig {
         return get("model", "PUREHARNESS_MODEL", DEFAULT_MODEL);
     }
 
+    /** 历史超过多少估算 token 就压缩。默认 32000。 */
+    public static int compactThreshold() {
+        return integer("compact-threshold", "PUREHARNESS_COMPACT_THRESHOLD", 32000);
+    }
+
+    /** 压缩时保留最近几条原文。默认 6。 */
+    public static int compactKeepRecent() {
+        return integer("compact-keep", "PUREHARNESS_COMPACT_KEEP", 6);
+    }
+
     /**
      * 配好了吗？
      * <p>
@@ -111,6 +121,18 @@ public final class ModelConfig {
         }
         cached = properties;
         return cached;
+    }
+
+    private static int integer(String key, String envKey, int fallback) {
+        String raw = get(key, envKey, null);
+        if (isBlank(raw)) {
+            return fallback;
+        }
+        try {
+            return Integer.parseInt(raw.strip());
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
     }
 
     private static boolean isBlank(String value) {

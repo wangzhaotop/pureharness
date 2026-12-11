@@ -5,10 +5,11 @@
 **不引用任何 LLM 官方 SDK**，从 `java.net.http.HttpClient` 开始写，把"一次对话"拆到字节级别看清。
 
 ```
-28 个类 · 2845 行主代码 · 1079 行自检 · 零 LLM 依赖
+30 个类 · 3194 行主代码 · 1261 行自检 · 零 LLM 依赖
 ```
 
 7 个工具：查时间、四则运算、读文件、找文件、搜内容、写文件、跑只读命令。
+超阈值自动压缩上下文，历史不会无限涨。
 
 ---
 
@@ -71,6 +72,8 @@ pureharness/
 │       ├── LoopListener.java    循环观察钩子
 │       ├── Workspace.java       文件沙箱（防路径穿越）
 │       ├── Args.java            工具参数取值
+│       ├── TokenEstimator.java  粗估 token 数
+│       ├── Compactor.java       上下文压缩（摘要 + 安全切点）
 │       └── tools/
 │           ├── GetTimeTool.java      查时间
 │           ├── CalculatorTool.java   四则运算
@@ -111,6 +114,18 @@ mvn -q exec:java
 ```
 
 任何 OpenAI 兼容服务都能接：DeepSeek、智谱、Qwen、Ollama、本地网关。
+
+**调压缩参数**
+
+```bash
+# 历史超过多少估算 token 就压缩，默认 32000
+export PUREHARNESS_COMPACT_THRESHOLD=8000
+# 压缩时保留最近几条原文，默认 6
+export PUREHARNESS_COMPACT_KEEP=4
+```
+
+阈值调低就能快速看到压缩效果（终端会打 `⚠ 上下文压缩：10 条 → 7 条`），
+但也更容易撞上抖动——所以 `shouldCompact` 里有个防抖条件。
 
 **看报文**
 
@@ -220,6 +235,7 @@ java -cp "$CP" cn.codez.pureharness.llm.MockRetryCheck      # Mock / 重试 / �
 java -cp "$CP" cn.codez.pureharness.core.AgentLoopCheck     # 循环 / 并行工具 / 死循环保护
 java -cp "$CP" cn.codez.pureharness.core.ToolSchemaCheck    # 工具定义字节稳定性
 java -cp "$CP" cn.codez.pureharness.core.ToolsCheck         # 沙箱越界 / 命令白名单 / shell 注入
+java -cp "$CP" cn.codez.pureharness.core.CompactorCheck     # token 估算 / 安全切点 / 防抖
 ```
 
 ---
@@ -252,9 +268,46 @@ if (tool == null) {
 
 用户屏幕上已经有"北京今天"，重试会再从头说一遍。
 
+**压缩只动 messages，不碰 tools**
+
+`tools` 是请求体顶层字段，跟 `history` 是两个独立的东西。压缩改的是 `history`，
+`tools` 每轮照发——它压根不在历史里，谈不上"重新加回去"。
+
 **压缩会破缓存**
 
-改写历史前缀 = 已缓存的部分全丢。所以要么攒久一点一次压，要么只压很老的部分。
+改写历史前缀 = 已缓存的部分全丢。所以阈值要设高（窗口的 70-75%），攒久一点压一次。
+
+**切点不能落在 tool 消息上**
+
+```
+原始：... [assistant(tool_calls)] [tool] [assistant] [user]
+                            ↑ 从这里切
+结果：[system(摘要)] [tool] ...   ← 400！
+```
+
+`tool` 消息前面必须有对应的 `assistant(tool_calls)`。所以切点落在 `tool` 上时要往前回退：
+
+```java
+int cut = history.size() - keepRecent;
+while (cut > 0 && "tool".equals(history.get(cut).role())) {
+    cut--;
+}
+```
+
+**摘要写进 system，不新开角色**
+
+插一条 `user` 或 `assistant` 都可能和相邻消息连号，有的网关会拒。拼进 system 最安全——
+它永远是第一条，语义上也对（本来就是背景信息）。
+
+**压缩要防抖**
+
+压完还是超阈值 → 下一轮又压 → 每轮都破一次缓存，比不压还贵。
+所以除了"超阈值"，还要检查**保留段本身没有快把阈值占满**：
+
+```java
+int tailTokens = estimate(history.subList(size - keepRecent, size));
+return tailTokens < maxTokens * 0.7;
+```
 
 **文件操作关在沙箱里**
 

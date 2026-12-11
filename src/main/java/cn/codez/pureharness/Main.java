@@ -1,6 +1,7 @@
 package cn.codez.pureharness;
 
 import cn.codez.pureharness.core.AgentLoop;
+import cn.codez.pureharness.core.Compactor;
 import cn.codez.pureharness.core.LoopListener;
 import cn.codez.pureharness.core.Tool;
 import cn.codez.pureharness.core.ToolRegistry;
@@ -59,7 +60,10 @@ public final class Main {
         AgentLoop agent = new AgentLoop(model, tools, 10,
                 delta -> System.out.print(delta), PRINTER)
                 // 推理模型的思考内容用灰色输出，跟正文区分开
-                .onReasoning(delta -> System.out.print("\033[90m" + delta + "\033[0m"));
+                .onReasoning(delta -> System.out.print("\033[90m" + delta + "\033[0m"))
+                // 历史超过阈值就压缩（默认 32K token，保留最近 6 条）
+                .compactor(new Compactor(model,
+                        ModelConfig.compactThreshold(), ModelConfig.compactKeepRecent()));
         agent.system("""
                 你是一个跑在命令行里的编程助手，能读写文件、搜索代码、执行只读命令。
 
@@ -116,6 +120,12 @@ public final class Main {
         @Override
         public void onToolResult(ToolCall call, String result) {
             System.out.println("  ↩ " + result);
+        }
+
+        @Override
+        public void onCompact(int before, int after) {
+            System.out.println();
+            System.out.println("  ⚠ 上下文压缩：" + before + " 条 → " + after + " 条");
         }
     };
 }
