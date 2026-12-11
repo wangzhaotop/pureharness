@@ -39,4 +39,13 @@ public interface LoopListener {
     /** 压缩失败，历史保持原样。通常是摘要调用 429 / 超时。 */
     default void onCompactFailed(String reason) {
     }
+
+    /**
+     * 连续压缩失败太多次，放弃了摘要，直接把中间段丢掉：从 before 条变成 after 条。
+     * <p>
+     * 和 {@link #onCompact} 分开，是因为这是"降级"而不是"压缩成功"——
+     * 中间那段对话是真的没了，用户该知道。
+     */
+    default void onTruncate(int before, int after) {
+    }
 }

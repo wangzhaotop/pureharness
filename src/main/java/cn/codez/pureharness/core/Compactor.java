@@ -111,17 +111,11 @@ public final class Compactor {
         }
 
         // ===== 1. 找安全切点 =====
-        // 关键：切点不能落在 tool 消息上。tool 前面必须有对应的 assistant(tool_calls)，
-        // 否则发出去就是 400：messages with role 'tool' must be a response to
-        // a preceding message with 'tool_calls'
-        int cut = history.size() - keepRecent;
-        while (cut > 0 && Message.TOOL.equals(history.get(cut).role())) {
-            cut--;
-        }
+        int cut = safeCut(history);
 
         // ===== 2. 分离三段：system / 中间段（要压的）/ 保留段 =====
-        Message system = Message.SYSTEM.equals(history.get(0).role()) ? history.get(0) : null;
-        int from = system != null ? 1 : 0;
+        int from = firstMiddleIndex(history);
+        Message system = from == 1 ? history.get(0) : null;
         if (cut <= from) {
             return new ArrayList<>(history);   // 中间段是空的
         }
@@ -139,12 +133,76 @@ public final class Compactor {
         return result;
     }
 
+    /**
+     * 硬截断。不走模型，直接把中间段丢掉，在 system 里留一条说明。
+     * <p>
+     * <b>为什么需要它</b>：摘要调用一直失败（比如持续 429）时，如果什么都不做，
+     * 历史会一直涨，下一轮直接撞上 {@code context length exceeded}——到那一步连压缩都发不出去了，
+     * 整个会话彻底不能用。宁可丢掉中间段（模型会忘记中间发生了什么），也要保住会话还能继续。
+     * <p>
+     * 和 {@link #compact} 共用 {@link #safeCut}：切点同样不能落在 tool 消息上。
+     * <p>
+     * 不联网、不抛异常、不改动传入的 list。
+     *
+     * @return 截断后的新历史；中间段为空时返回原样
+     */
+    public List<Message> truncate(List<Message> history) {
+        if (history == null || history.isEmpty()) {
+            return new ArrayList<>();
+        }
+
+        int cut = safeCut(history);
+        int from = firstMiddleIndex(history);
+        if (cut <= from) {
+            return new ArrayList<>(history);   // 中间段是空的，没东西可丢
+        }
+
+        Message system = from == 1 ? history.get(0) : null;
+        List<Message> keep = history.subList(cut, history.size());
+
+        List<Message> result = new ArrayList<>(keep.size() + 1);
+        result.add(mergeTruncationIntoSystem(system, cut - from));
+        result.addAll(keep);
+        return result;
+    }
+
+    /**
+     * 算安全切点：{@code cut} 之前（不含）是要压/要丢的中间段，{@code cut} 起是保留段。
+     * <p>
+     * 关键：切点不能落在 tool 消息上。tool 前面必须有对应的 assistant(tool_calls)，
+     * 否则发出去就是 400：messages with role 'tool' must be a response to
+     * a preceding message with 'tool_calls'。
+     * <p>
+     * compact 和 truncate 共用这一份——两处各写一遍，迟早有一处忘了回退，
+     * 而忘了回退的后果是整段历史再也发不出去。
+     */
+    private int safeCut(List<Message> history) {
+        int cut = history.size() - keepRecent;
+        while (cut > 0 && Message.TOOL.equals(history.get(cut).role())) {
+            cut--;
+        }
+        return cut;
+    }
+
+    /** 中间段的起点：第 0 条是 system 时，中间段从第 1 条开始。 */
+    private static int firstMiddleIndex(List<Message> history) {
+        return Message.SYSTEM.equals(history.get(0).role()) ? 1 : 0;
+    }
+
     /** 摘要拼进 system，而不是新开一条消息——避免出现连续同角色的消息。 */
     private static Message mergeIntoSystem(Message system, String summary) {
         String base = system == null ? "" : system.content();
         String merged = (base.isBlank() ? "" : base.strip() + "\n\n")
                 + "---\n【更早对话的摘要】\n"
                 + summary;
+        return Message.system(merged);
+    }
+
+    /** 截断说明拼进 system。丢掉的东西必须留个痕迹，否则模型会以为对话就是从半截开始的。 */
+    private static Message mergeTruncationIntoSystem(Message system, int dropped) {
+        String note = "【更早的对话已因超出上下文被丢弃】共丢弃 " + dropped + " 条消息";
+        String base = system == null ? "" : system.content();
+        String merged = base.isBlank() ? note : base.strip() + "\n\n---\n" + note;
         return Message.system(merged);
     }
 

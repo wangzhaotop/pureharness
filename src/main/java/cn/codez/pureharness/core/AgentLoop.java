@@ -40,6 +40,18 @@ public final class AgentLoop {
     /** 上下文压缩器。为 null 表示不压缩（历史会一直涨到窗口上限）。 */
     private Compactor compactor;
 
+    /**
+     * 连续压缩失败次数。
+     * <p>
+     * 为什么要数：压缩失败（429 / 超时）时历史保持原样，下轮再试——这对偶发抖动是对的。
+     * 但如果网关一直限流，历史就会一直涨到超过模型窗口，下一轮直接 {@code context length exceeded}，
+     * 那时连压缩请求都发不出去，会话彻底废掉。所以要有个"认输"的出口。
+     */
+    private int compactFailures;
+
+    /** 连续失败到这个次数就放弃摘要，改硬截断。3 次足够排除偶发抖动。 */
+    private static final int MAX_COMPACT_FAILURES = 3;
+
     public AgentLoop(ChatModel model, ToolRegistry tools) {
         this(model, tools, 8);
     }
@@ -106,10 +118,26 @@ public final class AgentLoop {
                     List<Message> compacted = compactor.compact(history);
                     history.clear();
                     history.addAll(compacted);
+                    compactFailures = 0;   // 通了就从零开始数
                     listener.onCompact(before, history.size());
                 } catch (Compactor.CompactionException e) {
                     // 压缩失败（429 / 超时 / 摘要为空）：history 一个字都没动，下轮再试
+                    compactFailures++;
                     listener.onCompactFailed(e.getMessage());
+
+                    // 一直失败说明摘要这条路走不通了。再不动手，下一轮历史就会撞破模型窗口，
+                    // 报 context length exceeded——那时连压缩都发不出去，会话就真废了。
+                    // 所以这里认输：丢掉中间段，保住"还能继续聊"。
+                    if (compactFailures >= MAX_COMPACT_FAILURES) {
+                        int truncBefore = history.size();
+                        List<Message> truncated = compactor.truncate(history);
+                        history.clear();
+                        history.addAll(truncated);
+                        // 归零而不是保留：截断后历史已经降下来了，重新计数；
+                        // 否则之后每轮都截一次，把保留段也一点点吃光。
+                        compactFailures = 0;
+                        listener.onTruncate(truncBefore, history.size());
+                    }
                 }
             }
 

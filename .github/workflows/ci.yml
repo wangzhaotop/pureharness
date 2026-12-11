@@ -1,0 +1,87 @@
+name: CI
+
+# 只在 main 的 push 和所有 PR 上跑
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  self-checks:
+    name: 编译 + 10 个自检
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17 (temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: 编译主代码和自检代码
+        run: mvn -B -q clean test-compile
+
+      - name: 导出运行时 classpath
+        run: mvn -B -q dependency:build-classpath -Dmdep.outputFile=target/cp.txt
+
+      # 自检都是普通 main 方法（没有 JUnit），所以手动用 java -cp 跑。
+      # 9 个用 System.exit(1) 报失败，MessageCheck 只打印、退出码 0。
+      # 全部走 Mock，不联网、不需要 API key。
+      - name: 跑 10 个自检（任一非 0 退出即失败）
+        shell: bash
+        env:
+          LANG: C.UTF-8
+        run: |
+          # 不 fail-fast：先把 10 个都跑完再统一判定，日志里能一次看全
+          set +e
+          set -o pipefail
+
+          CP="target/classes:target/test-classes:$(cat target/cp.txt)"
+          echo "classpath = $CP"
+          echo
+
+          checks=(
+            "cn.codez.pureharness.llm.MessageCheck"
+            "cn.codez.pureharness.llm.ChatResponseCheck"
+            "cn.codez.pureharness.llm.ChatModelCheck"
+            "cn.codez.pureharness.llm.ChatStreamCheck"
+            "cn.codez.pureharness.llm.MockRetryCheck"
+            "cn.codez.pureharness.core.AgentLoopCheck"
+            "cn.codez.pureharness.core.ToolSchemaCheck"
+            "cn.codez.pureharness.core.ToolsCheck"
+            "cn.codez.pureharness.core.CompactorCheck"
+            "cn.codez.pureharness.core.SessionCheck"
+          )
+
+          failed=0
+          for check in "${checks[@]}"; do
+            echo "::group::${check}"
+            java -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -cp "$CP" "$check"
+            status=$?
+            echo "::endgroup::"
+            if [ "$status" -eq 0 ]; then
+              echo "✅ PASS  ${check}"
+            else
+              echo "::error title=自检失败::${check} 退出码 ${status}"
+              echo "❌ FAIL  ${check} (exit ${status})"
+              failed=$((failed + 1))
+            fi
+            echo
+          done
+
+          total=${#checks[@]}
+          echo "=============================================="
+          echo "自检合计：$((total - failed))/${total} 通过"
+          echo "=============================================="
+
+          if [ "$failed" -ne 0 ]; then
+            echo "::error::${failed} 个自检失败"
+            exit 1
+          fi

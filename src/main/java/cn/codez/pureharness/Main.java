@@ -3,6 +3,9 @@ package cn.codez.pureharness;
 import cn.codez.pureharness.core.AgentLoop;
 import cn.codez.pureharness.core.Compactor;
 import cn.codez.pureharness.core.LoopListener;
+import cn.codez.pureharness.core.Session;
+import cn.codez.pureharness.core.SessionStore;
+import cn.codez.pureharness.core.TokenEstimator;
 import cn.codez.pureharness.core.Tool;
 import cn.codez.pureharness.core.ToolRegistry;
 import cn.codez.pureharness.core.Workspace;
@@ -15,16 +18,19 @@ import cn.codez.pureharness.core.tools.GetTimeTool;
 import cn.codez.pureharness.core.tools.RunCommandTool;
 import cn.codez.pureharness.llm.ChatModel;
 import cn.codez.pureharness.llm.LlmException;
+import cn.codez.pureharness.llm.Message;
 import cn.codez.pureharness.llm.ModelConfig;
 import cn.codez.pureharness.llm.ToolCall;
 import cn.codez.pureharness.llm.Trace;
 
 import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
 import java.util.Scanner;
 import java.util.stream.Collectors;
 
 /**
- * 命令行入口。一个能对话、能调工具的完整 Agent。
+ * 命令行入口。一个能对话、能调工具、能记住上次聊到哪的完整 Agent。
  * <p>
  * 用法：
  * <pre>
@@ -32,12 +38,31 @@ import java.util.stream.Collectors;
  * PUREHARNESS_API_KEY=sk-xxx mvn -q compile exec:java    # 接真模型
  * mvn -q compile exec:java -Dexec.args="--trace"         # 顺便打报文
  * </pre>
+ * <p>
+ * 以 {@code /} 开头的一律当命令处理，不当成用户消息——否则想聊
+ * "这个路径 /new 是干嘛的"就没法问了。命令清单见 {@code /help}。
  *
  * @author Wangzzz
  * @version 1.0
  * @since 2026-12-10
  */
 public final class Main {
+
+    /**
+     * 人格设定。
+     * <p>
+     * 它存在会话历史的第一条里，而不是每次启动往 history 里再塞一条——
+     * 否则恢复会话时会出现两条 system，模型收到两份互相打架的规矩。
+     */
+    private static final String SYSTEM_PROMPT = """
+            你是一个跑在命令行里的编程助手，能读写文件、搜索代码、执行只读命令。
+
+            工作习惯：
+            - 找东西先用 fs_glob / fs_grep 缩小范围，别一上来就读整个文件
+            - 读文件用 offset/limit 分段，不要一次读完几千行
+            - 需要算数或查时间时调用工具，不要心算或猜
+            - 说不确定的事之前，先查证
+            """;
 
     private Main() {
     }
@@ -57,55 +82,66 @@ public final class Main {
                 .register(new FsWriteTool(workspace))
                 .register(new RunCommandTool(workspace));
 
+        Compactor compactor = new Compactor(model,
+                ModelConfig.compactThreshold(), ModelConfig.compactKeepRecent());
+
         AgentLoop agent = new AgentLoop(model, tools, 10,
                 delta -> System.out.print(delta), PRINTER)
                 // 推理模型的思考内容用灰色输出，跟正文区分开
                 .onReasoning(delta -> System.out.print("\033[90m" + delta + "\033[0m"))
-                // 历史超过阈值就压缩（默认 32K token，保留最近 6 条）
-                .compactor(new Compactor(model,
-                        ModelConfig.compactThreshold(), ModelConfig.compactKeepRecent()));
-        agent.system("""
-                你是一个跑在命令行里的编程助手，能读写文件、搜索代码、执行只读命令。
+                .compactor(compactor);
 
-                工作习惯：
-                - 找东西先用 fs_glob / fs_grep 缩小范围，别一上来就读整个文件
-                - 读文件用 offset/limit 分段，不要一次读完几千行
-                - 需要算数或查时间时调用工具，不要心算或猜
-                - 说不确定的事之前，先查证
-                """);
+        SessionStore store = new SessionStore();
+        Session session = store.latest();
+        boolean resumed = session != null;
+        if (!resumed) {
+            session = store.newSession();
+        }
+        ensureSystem(session);
+        bind(agent, session);
 
+        printBanner(workspace, tools, session, resumed);
+
+        new Shell(store, agent, compactor, session).run();
+    }
+
+    /**
+     * 保证会话第一条是 system。
+     * <p>
+     * 老会话文件可能是更早的版本存的（没有 system），补在最前面而不是追加到末尾——
+     * system 出现在历史中间，部分网关会直接 400。
+     */
+    private static void ensureSystem(Session session) {
+        List<Message> history = session.history();
+        if (history.isEmpty()) {
+            history.add(Message.system(SYSTEM_PROMPT));
+        } else if (!Message.SYSTEM.equals(history.get(0).role())) {
+            history.add(0, Message.system(SYSTEM_PROMPT));
+        }
+    }
+
+    /**
+     * 把会话历史灌进 AgentLoop。
+     * <p>
+     * 必须 clear + addAll 到 {@code history()} 返回的那个 list 上：AgentLoop 内部持有的是
+     * 这个 list 的引用，换一个 list 等于换掉了它的脑子（之后的对话就写进另一个 list 了）。
+     */
+    private static void bind(AgentLoop agent, Session session) {
+        agent.history().clear();
+        agent.history().addAll(session.history());
+    }
+
+    private static void printBanner(Workspace workspace, ToolRegistry tools,
+                                    Session session, boolean resumed) {
         System.out.println("pureharness —— 手搓的 Agent Harness");
         System.out.println("模型：" + ModelConfig.describe());
         System.out.println("工作区：" + workspace.root());
         System.out.println("工具：" + tools.all().stream().map(Tool::name).collect(Collectors.joining(", ")));
-        System.out.println("输入 exit 退出" + (Trace.enabled() ? "（报文观察已开启）" : ""));
+        System.out.println("会话：" + session.id()
+                + (resumed ? "（恢复 " + session.history().size() + " 条历史）" : "（新建）"));
+        System.out.println("输入 exit 退出，/help 看命令"
+                + (Trace.enabled() ? "（报文观察已开启）" : ""));
         System.out.println();
-
-        try (Scanner scanner = new Scanner(System.in)) {
-            while (true) {
-                System.out.print("你 > ");
-                if (!scanner.hasNextLine()) {
-                    break;
-                }
-                String line = scanner.nextLine().strip();
-                if (line.isEmpty()) {
-                    continue;
-                }
-                if ("exit".equalsIgnoreCase(line) || "quit".equalsIgnoreCase(line)) {
-                    break;
-                }
-
-                System.out.print("AI > ");
-                try {
-                    agent.run(line);
-                    System.out.println();
-                } catch (LlmException e) {
-                    System.out.println();
-                    System.out.println("[错误] " + e.getMessage());
-                }
-            }
-        }
-        System.out.println("再见。");
     }
 
     /** 把工具调用打到屏幕上——这是"执行全程可见"的最小实现。 */
@@ -133,5 +169,200 @@ public final class Main {
             System.out.println();
             System.out.println("  ⚠ 压缩失败，历史保持原样，下轮再试：" + reason);
         }
+
+        @Override
+        public void onTruncate(int before, int after) {
+            System.out.println();
+            System.out.println("  ⚠ 连续压缩失败，已强制截断：" + before + " 条 → " + after + " 条");
+        }
     };
+
+    /**
+     * 交互外壳。
+     * <p>
+     * "当前会话"是会变的（{@code /new}、{@code /use}），把它收成字段，
+     * 免得每条命令都要传一堆参数、还得想办法把"换会话"的结果传回调用方。
+     */
+    private static final class Shell {
+
+        private final SessionStore store;
+        private final AgentLoop agent;
+        private final Compactor compactor;
+        private Session session;
+
+        Shell(SessionStore store, AgentLoop agent, Compactor compactor, Session session) {
+            this.store = store;
+            this.agent = agent;
+            this.compactor = compactor;
+            this.session = session;
+        }
+
+        void run() {
+            try (Scanner scanner = new Scanner(System.in)) {
+                while (true) {
+                    System.out.print("你 > ");
+                    if (!scanner.hasNextLine()) {
+                        break;
+                    }
+                    String line = scanner.nextLine().strip();
+                    if (line.isEmpty()) {
+                        continue;
+                    }
+                    if ("exit".equalsIgnoreCase(line) || "quit".equalsIgnoreCase(line)) {
+                        break;
+                    }
+                    if (line.startsWith("/")) {
+                        command(line);
+                        continue;
+                    }
+
+                    System.out.print("AI > ");
+                    try {
+                        agent.run(line);
+                        System.out.println();
+                    } catch (LlmException e) {
+                        System.out.println();
+                        System.out.println("[错误] " + e.getMessage());
+                    } finally {
+                        // 每轮结束就落盘：崩溃、断网、直接关窗口，都不该把这次对话丢掉
+                        save();
+                    }
+                }
+            }
+            save();
+            System.out.println("再见。");
+        }
+
+        private void command(String line) {
+            String[] parts = line.split("\\s+");
+            switch (parts[0].toLowerCase(Locale.ROOT)) {
+                case "/help" -> help();
+                case "/new" -> newSession();
+                case "/history" -> history();
+                case "/compact" -> compact();
+                case "/sessions" -> sessions();
+                case "/use" -> use(parts);
+                case "/trace" -> trace(parts);
+                default -> System.out.println("  不认识的命令：" + parts[0] + "。输入 /help 看看有哪些");
+            }
+        }
+
+        private void newSession() {
+            save();   // 切走之前先存，否则当前这段只活在内存里
+            Session created = store.newSession();
+            ensureSystem(created);
+            bind(agent, created);
+            session = created;
+            // 立刻落盘：这样 /sessions 里能看见它，下次启动 latest() 也能找到它
+            save();
+            System.out.println("  新会话：" + created.id() + "（历史已清空）");
+        }
+
+        private void history() {
+            List<Message> messages = agent.history();
+            System.out.println("  会话：" + session.id());
+            System.out.println("  消息：" + messages.size() + " 条");
+            System.out.println("  估算：" + TokenEstimator.estimate(messages) + " token"
+                    + "（超过 " + ModelConfig.compactThreshold() + " 就自动压缩，"
+                    + "保留最近 " + ModelConfig.compactKeepRecent() + " 条）");
+        }
+
+        private void compact() {
+            List<Message> messages = agent.history();
+            int before = messages.size();
+            try {
+                // 和 AgentLoop 里一个顺序：先算出来再替换，失败了历史一条都不动
+                List<Message> compacted = compactor.compact(messages);
+                messages.clear();
+                messages.addAll(compacted);
+                save();
+                System.out.println("  压缩完成：" + before + " 条 → " + messages.size()
+                        + " 条，估算 " + TokenEstimator.estimate(messages) + " token");
+                if (before == messages.size()) {
+                    System.out.println("  （条数没变：中间段本来就是空的，没什么可压的）");
+                }
+            } catch (Compactor.CompactionException e) {
+                System.out.println("  压缩失败，历史保持原样：" + e.getMessage());
+            }
+        }
+
+        private void sessions() {
+            List<Session> all = store.list();
+            if (all.isEmpty()) {
+                System.out.println("  还没有存过任何会话");
+                return;
+            }
+            System.out.println("  共 " + all.size() + " 个会话（按修改时间倒序，* 是当前）：");
+            for (Session item : all) {
+                System.out.println("  " + (item.id().equals(session.id()) ? "*" : " ") + " "
+                        + item.id() + "  " + item.history().size() + " 条  "
+                        + Session.formatTime(item.updatedAt()));
+            }
+        }
+
+        private void use(String[] parts) {
+            if (parts.length < 2) {
+                System.out.println("  用法：/use <会话 id>（用 /sessions 看有哪些）");
+                return;
+            }
+            Session target;
+            try {
+                target = store.load(parts[1]);
+            } catch (RuntimeException e) {
+                System.out.println("  切换失败：" + e.getMessage());
+                return;
+            }
+            save();   // 先存当前会话，再切
+            ensureSystem(target);
+            bind(agent, target);
+            session = target;
+            System.out.println("  已切换到会话 " + target.id()
+                    + "（" + target.history().size() + " 条历史）");
+        }
+
+        private void trace(String[] parts) {
+            if (parts.length < 2) {
+                System.out.println("  用法：/trace on|off（当前 "
+                        + (Trace.enabled() ? "on" : "off") + "）");
+                return;
+            }
+            String value = parts[1].toLowerCase(Locale.ROOT);
+            if (!"on".equals(value) && !"off".equals(value)) {
+                System.out.println("  只认 on / off，收到的是：" + parts[1]);
+                return;
+            }
+            boolean on = "on".equals(value);
+            Trace.enable(on);
+            System.out.println("  报文观察已" + (on ? "开启（原始 JSON 打到 stderr）" : "关闭"));
+        }
+
+        private void help() {
+            System.out.println("  命令：");
+            System.out.println("    /new            新建会话并切换（当前会话会先保存）");
+            System.out.println("    /history        当前会话 id、消息条数、估算 token");
+            System.out.println("    /compact        手动压缩一次上下文");
+            System.out.println("    /sessions       列出所有会话（id + 条数 + 修改时间）");
+            System.out.println("    /use <id>       切换到指定会话");
+            System.out.println("    /trace on|off   开关报文观察（原始 JSON 打到 stderr）");
+            System.out.println("    /help           显示这份帮助");
+            System.out.println("    exit / quit     退出");
+        }
+
+        /**
+         * 把 AgentLoop 的最新历史搬回会话，再落盘。
+         * <p>
+         * 存不下来只警告不抛出：磁盘满了不该让正在进行的对话中断，
+         * 但必须让人看见——不然以为存上了，下次启动才发现白聊。
+         */
+        private void save() {
+            session.history().clear();
+            session.history().addAll(agent.history());
+            try {
+                store.save(session);
+            } catch (RuntimeException e) {
+                System.out.println();
+                System.out.println("  ⚠ 会话保存失败：" + e.getMessage());
+            }
+        }
+    }
 }

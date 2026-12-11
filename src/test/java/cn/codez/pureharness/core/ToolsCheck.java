@@ -156,6 +156,36 @@ public final class ToolsCheck {
         check("分号后面的内容没被执行", echoed.contains("hi; rm -rf src"));
         check("src 目录还在", Files.exists(temp.resolve("src/main/Alpha.java")));
 
+        // ========== ⑨ 合法命令 + 危险参数 ==========
+        System.out.println();
+        System.out.println("⑨ 白名单命令的危险参数（find -exec 能拉起任意命令）");
+        Path victim = temp.resolve("victim.txt");
+        Files.writeString(victim, "别删我");
+
+        try {
+            run.execute(Map.of("command", "find . -name '*.txt' -exec rm {} ;"));
+            check("find -exec 应该被拒", false);
+        } catch (IllegalArgumentException e) {
+            check("find -exec 被拦住", true);
+            System.out.println("   " + e.getMessage());
+        }
+        check("victim.txt 还在", Files.exists(victim));
+
+        try {
+            run.execute(Map.of("command", "find . -name '*.txt' -delete"));
+            check("find -delete 应该被拒", false);
+        } catch (IllegalArgumentException e) {
+            check("find -delete 被拦住", true);
+        }
+        check("victim.txt 依然在", Files.exists(victim));
+
+        try {
+            run.execute(Map.of("command", "sort -o victim.txt README.md"));
+            check("sort -o 应该被拒", false);
+        } catch (IllegalArgumentException e) {
+            check("sort -o（写文件）被拦住", true);
+        }
+
         // ========== ⑧ 引号分词 ==========
         System.out.println();
         System.out.println("⑧ 引号内的空格不被切开");

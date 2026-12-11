@@ -1,15 +1,17 @@
 # pureharness
 
+[![CI](https://github.com/wangzhaotop/pureharness/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/wangzhaotop/pureharness/actions/workflows/ci.yml)
+
 手搓的 OpenAI 兼容 LLM 客户端 + 最小 Agent Harness。
 
 **不引用任何 LLM 官方 SDK**，从 `java.net.http.HttpClient` 开始写，把"一次对话"拆到字节级别看清。
 
 ```
-30 个类 · 3194 行主代码 · 1261 行自检 · 零 LLM 依赖
+32 个类 · 3947 行主代码 · 1665 行自检 · 零 LLM 依赖
 ```
 
 7 个工具：查时间、四则运算、读文件、找文件、搜内容、写文件、跑只读命令。
-超阈值自动压缩上下文，历史不会无限涨。
+会话落盘、超阈值自动压缩上下文、报文全程可见。
 
 ---
 
@@ -73,7 +75,9 @@ pureharness/
 │       ├── Workspace.java       文件沙箱（防路径穿越）
 │       ├── Args.java            工具参数取值
 │       ├── TokenEstimator.java  粗估 token 数
-│       ├── Compactor.java       上下文压缩（摘要 + 安全切点）
+│       ├── Compactor.java       上下文压缩（摘要 + 安全切点 + 截断兜底）
+│       ├── Session.java         一个会话
+│       ├── SessionStore.java    会话落盘（~/.pureharness/sessions/）
 │       └── tools/
 │           ├── GetTimeTool.java      查时间
 │           ├── CalculatorTool.java   四则运算
@@ -82,7 +86,9 @@ pureharness/
 │           ├── FsGrepTool.java       正则搜内容
 │           ├── FsWriteTool.java      写文件
 │           └── RunCommandTool.java   跑只读命令（白名单 + 不走 shell）
-└── src/test/java/               8 个自检，全部零依赖、不联网
+├── src/test/java/               10 个自检，全部零依赖、不联网
+├── docs/                        六篇教程（从消息格式到那个循环）
+└── .github/workflows/ci.yml     push 自动跑完 10 个自检
 ```
 
 ---
@@ -126,6 +132,23 @@ export PUREHARNESS_COMPACT_KEEP=4
 
 阈值调低就能快速看到压缩效果（终端会打 `⚠ 上下文压缩：10 条 → 7 条`），
 但也更容易撞上抖动——所以 `shouldCompact` 里有个防抖条件。
+
+---
+
+## 命令
+
+输入 `/` 开头当命令，不当成对话内容。会话自动落盘到 `~/.pureharness/sessions/`，重启接着聊。
+
+| 命令 | 作用 |
+|---|---|
+| `/new` | 新建会话 |
+| `/history` | 当前会话 id、消息条数、估算 token |
+| `/compact` | 手动触发压缩（演示用） |
+| `/sessions` | 列出所有会话 |
+| `/use <id>` | 切换到指定会话 |
+| `/trace on\|off` | 开关报文观察 |
+| `/help` | 列出命令 |
+| `exit` / `quit` | 退出 |
 
 **看报文**
 
@@ -235,8 +258,26 @@ java -cp "$CP" cn.codez.pureharness.llm.MockRetryCheck      # Mock / 重试 / �
 java -cp "$CP" cn.codez.pureharness.core.AgentLoopCheck     # 循环 / 并行工具 / 死循环保护
 java -cp "$CP" cn.codez.pureharness.core.ToolSchemaCheck    # 工具定义字节稳定性
 java -cp "$CP" cn.codez.pureharness.core.ToolsCheck         # 沙箱越界 / 命令白名单 / shell 注入
-java -cp "$CP" cn.codez.pureharness.core.CompactorCheck     # token 估算 / 安全切点 / 防抖
+java -cp "$CP" cn.codez.pureharness.core.CompactorCheck     # token 估算 / 安全切点 / 防抖 / 截断兜底
+java -cp "$CP" cn.codez.pureharness.core.SessionCheck       # 会话落盘往返 / 排序 / 连续失败截断
 ```
+
+10 个自检，一共 100+ 条断言。CI 里每次 push 都会跑一遍。
+
+---
+
+## 教程
+
+`docs/` 下有六篇，从"一条消息长什么样"一路讲到"那个循环"：
+
+| 篇 | 讲什么 |
+|---|---|
+| [01 消息](docs/01-message.md) | 四种 role、四种报文的完整对照、`arguments` 字符串套 JSON |
+| [02 响应](docs/02-response.md) | `choices[0]` 那个坑、`finish_reason`、token 用量 |
+| [03 HTTP](docs/03-http.md) | 组报文 → POST → 拆响应，以及两个异常处理细节 |
+| [04 流式](docs/04-stream.md) | SSE 三规则、预读一条、`tool_calls` 分片聚合 |
+| [05 工具](docs/05-tools.md) | 沙箱、白名单、为什么白名单挡不住 shell 注入 |
+| [06 循环](docs/06-loop.md) | 那四步、压缩、以及压缩失败时该怎么办 |
 
 ---
 

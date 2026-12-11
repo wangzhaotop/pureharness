@@ -52,6 +52,30 @@ public final class RunCommandTool implements Tool {
     private static final Map<String, Set<String>> ALLOWED_SUB = Map.of(
             "git", Set.of("status", "log", "diff", "show", "branch", "remote", "rev-parse", "ls-files"));
 
+    /**
+     * 危险参数：会让"只读命令"变成"执行任意命令"或"写文件"。
+     * <p>
+     * <b>这是白名单的最大漏洞。</b>白名单只检查第一个 token，所以
+     * <pre>
+     * find . -name '*.txt' -exec rm {} \;
+     * </pre>
+     * 第一个 token 是合法的 {@code find}，能过检查——然后 {@code find} 自己
+     * 把 {@code rm} 拉起来执行了。实测能删掉文件。
+     * <p>
+     * 同类还有：{@code -delete} 直接删、{@code -fprint} 写文件、
+     * {@code sort -o} 写文件、{@code date -s} 改系统时间。
+     * <p>
+     * 结论：<b>白名单不是安全边界，只是减少攻击面。</b>真要把不可信的命令跑起来，
+     * 得上容器、只读挂载、独立用户。
+     */
+    private static final Map<String, Set<String>> DANGEROUS_FLAGS = Map.of(
+            "find", Set.of("-exec", "-execdir", "-ok", "-okdir", "-delete",
+                    "-fprint", "-fprint0", "-fls", "-fprintf"),
+            "sort", Set.of("-o", "--output"),
+            "tree", Set.of("-o"),
+            "date", Set.of("-s", "--set"),
+            "rg", Set.of("--pre"));
+
     private static final int TIMEOUT_SECONDS = 30;
     private static final int MAX_OUTPUT_CHARS = 8000;
 
@@ -126,12 +150,21 @@ public final class RunCommandTool implements Tool {
                         "git 只允许这些子命令：" + subCommands + "，你给的是："
                                 + (tokens.size() > 1 ? tokens.get(1) : "(无)"));
             }
-            return;
-        }
-
-        if (!ALLOWED.contains(command)) {
+        } else if (!ALLOWED.contains(command)) {
             throw new IllegalArgumentException(
                     "命令不在白名单里：" + command + "。允许的有：" + ALLOWED);
+        }
+
+        // 第二个闸门：连合法命令的危险参数也要拦
+        Set<String> dangerous = DANGEROUS_FLAGS.get(command);
+        if (dangerous != null) {
+            for (String token : tokens) {
+                if (dangerous.contains(token)) {
+                    throw new IllegalArgumentException(
+                            command + " 的参数 " + token
+                                    + " 可以执行任意命令或写文件，已拒绝。需要改文件请用 fs_write。");
+                }
+            }
         }
     }
 

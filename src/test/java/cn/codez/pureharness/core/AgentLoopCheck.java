@@ -55,7 +55,10 @@ public final class AgentLoopCheck {
                 Message.ASSISTANT.equals(history.get(1).role()) && history.get(1).hasToolCalls());
         check("[2] 是 tool", Message.TOOL.equals(history.get(2).role()));
         check("[2] 的 toolCallId 对得上", "call_1".equals(history.get(2).toolCallId()));
-        check("[2] 的结果是真实时间", history.get(2).content().contains("2026"));
+        // 不要断言具体年份——那会让这个自检在跨年后自己变红。
+        // 只验"结果像时间"：包含四位年份 + 至少一个冒号。
+        String timeResult = history.get(2).content();
+        check("[2] 的结果是真实时间", timeResult.matches(".*\\d{4}-\\d{2}-\\d{2}.*:.*"));
         check("[3] 是 assistant 文本",
                 Message.ASSISTANT.equals(history.get(3).role()) && !history.get(3).hasToolCalls());
 
