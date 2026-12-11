@@ -41,6 +41,9 @@ public final class ToolRegistry {
     /** 人工审批器。为 null 表示不审批（危险工具直接执行）。 */
     private Approver approver;
 
+    /** 审批档位。决定哪些风险等级会打扰用户。 */
+    private ApprovalMode mode = ApprovalMode.CONFIRM_CHANGES;
+
     /** 用户选过"本次会话都批准"的工具，之后不再问。 */
     private final Set<String> alwaysAllowed = new HashSet<>();
 
@@ -50,10 +53,27 @@ public final class ToolRegistry {
         return this;
     }
 
-    /** 挂上审批器。只有 {@link Tool#requiresApproval()} 为 true 的工具会被问。 */
+    /** 挂上审批器。之后按档位和风险等级决定要不要问。 */
     public ToolRegistry approver(Approver approver) {
         this.approver = approver;
         return this;
+    }
+
+    /**
+     * 切换审批档位。
+     * <ul>
+     *   <li>{@link ApprovalMode#CONFIRM_CHANGES} —— 非只读操作都问</li>
+     *   <li>{@link ApprovalMode#AUTO} —— 只问 {@link Risk#HIGH}（写文件）</li>
+     *   <li>{@link ApprovalMode#FULL_ACCESS} —— 不问</li>
+     * </ul>
+     */
+    public ToolRegistry mode(ApprovalMode mode) {
+        this.mode = mode == null ? ApprovalMode.CONFIRM_CHANGES : mode;
+        return this;
+    }
+
+    public ApprovalMode mode() {
+        return mode;
     }
 
     public Tool get(String name) {
@@ -125,7 +145,7 @@ public final class ToolRegistry {
 
         // ===== 人工审批 =====
         // 放在参数解析之后：审批的人要看得到参数才知道该不该批
-        if (approver != null && tool.requiresApproval() && !alwaysAllowed.contains(name)) {
+        if (approver != null && mode.shouldAsk(tool.risk(arguments)) && !alwaysAllowed.contains(name)) {
             Approver.Decision decision = approver.approve(tool, arguments);
             if (decision == Approver.Decision.DENY) {
                 // 拒绝不抛异常——回一段话，让模型知道"这条路走不通"

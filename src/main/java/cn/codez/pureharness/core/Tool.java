@@ -31,15 +31,18 @@ public interface Tool {
     Map<String, Object> parameters();
 
     /**
-     * 执行前要不要问用户。
+     * 风险等级。审批档位据此决定要不要打扰用户。
      * <p>
-     * 默认 false——只读操作（读文件、查时间、算数）问一次就烦一次，没人受得了。
+     * 默认 {@link Risk#LOW}——只读操作（读文件、查时间、算数）问一次就烦一次，没人受得了。
      * <p>
-     * <b>有副作用的工具必须返回 true</b>：写文件、跑命令、发请求。判断标准很简单：
+     * <b>有副作用的一定要往高处标</b>。判断标准很简单：
      * "这个操作做错了，用户会损失什么吗？"
+     * <p>
+     * 注意参数也是风险的一部分——同一个 {@code run_command}，跑 {@code ls} 和跑
+     * {@code find / -name '*.log'} 完全不是一个量级。所以这里把参数也传进来了。
      */
-    default boolean requiresApproval() {
-        return false;
+    default Risk risk(Map<String, Object> arguments) {
+        return Risk.LOW;
     }
 
     /**

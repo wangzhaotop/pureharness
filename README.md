@@ -7,7 +7,7 @@
 **不引用任何 LLM 官方 SDK**，从 `java.net.http.HttpClient` 开始写，把"一次对话"拆到字节级别看清。
 
 ```
-34 个类 · 4320 行主代码 · 2195 行自检 · 零 LLM 依赖
+36 个类 · 4464 行主代码 · 2250 行自检 · 零 LLM 依赖
 ```
 
 8 个工具：查时间、四则运算、读文件、找文件、搜内容、写文件、跑只读命令，以及**派子代理调研**。
@@ -79,6 +79,8 @@ pureharness/
 │       ├── Session.java         一个会话
 │       ├── SessionStore.java    会话落盘（~/.pureharness/sessions/）
 │       ├── Approver.java        人工审批接口
+│       ├── ApprovalMode.java    三档：确认 / 自主 / 完全
+│       ├── Risk.java            工具风险等级
 │       └── tools/
 │           ├── GetTimeTool.java      查时间
 │           ├── CalculatorTool.java   四则运算
@@ -148,6 +150,7 @@ export PUREHARNESS_COMPACT_KEEP=4
 | `/compact` | 手动触发压缩（演示用） |
 | `/sessions` | 列出所有会话 |
 | `/use <id>` | 切换到指定会话 |
+| `/mode` | 查看或切换审批档位（confirm / auto / full） |
 | `/trace on\|off` | 开关报文观察 |
 | `/help` | 列出命令 |
 | `exit` / `quit` | 退出 |
@@ -263,10 +266,10 @@ java -cp "$CP" cn.codez.pureharness.core.ToolsCheck         # 沙箱越界 / 命
 java -cp "$CP" cn.codez.pureharness.core.CompactorCheck     # token 估算 / 安全切点 / 防抖 / 截断兜底
 java -cp "$CP" cn.codez.pureharness.core.SessionCheck       # 会话落盘往返 / 排序 / 连续失败截断
 java -cp "$CP" cn.codez.pureharness.core.SubAgentCheck      # 上下文隔离 / 写权限 / 不可递归
-java -cp "$CP" cn.codez.pureharness.core.ApprovalCheck      # 审批 / 拒绝 / ALWAYS / 子代理也过闸
+java -cp "$CP" cn.codez.pureharness.core.ApprovalCheck      # 审批 / 拒绝 / ALWAYS / 子代理 / 三档模式
 ```
 
-12 个自检，一共 130+ 条断言。CI 里每次 push 都会跑一遍。
+12 个自检，140+ 条断言。CI 里每次 push 都会跑一遍。
 
 ---
 
@@ -375,8 +378,17 @@ try {
       [y] 批准  [n] 拒绝  [a] 本次会话都批准 run_command >
 ```
 
-只有 `fs_write` 和 `run_command` 声明 `requiresApproval() = true`。读文件、查时间不烦你——
-每次都问，最后你会条件反射按 y，审批就形同虚设。
+工具声明风险等级（`LOW` / `MEDIUM` / `HIGH`），三档模式决定哪些等级会打扰你：
+
+```
+档位              读  命令  写
+变更前确认          放   问     问      ← 默认
+自主模式            放   放     问
+完全访问            放   放     放
+```
+
+用 `/mode confirm|auto|full` 切换。读文件不烦你——每次都问，最后你会条件反射按 y，
+审批就形同虚设。
 
 拒绝不抛异常，回一段话：
 

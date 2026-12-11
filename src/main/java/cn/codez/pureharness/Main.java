@@ -1,6 +1,7 @@
 package cn.codez.pureharness;
 
 import cn.codez.pureharness.core.AgentLoop;
+import cn.codez.pureharness.core.ApprovalMode;
 import cn.codez.pureharness.core.Approver;
 import cn.codez.pureharness.core.Compactor;
 import cn.codez.pureharness.core.LoopListener;
@@ -113,7 +114,7 @@ public final class Main {
 
         printBanner(workspace, tools, session, resumed);
 
-        new Shell(store, agent, compactor, session, scanner).run();
+        new Shell(store, agent, compactor, tools, session, scanner).run();
     }
 
     /**
@@ -150,6 +151,7 @@ public final class Main {
         System.out.println("工具：" + tools.all().stream().map(Tool::name).collect(Collectors.joining(", ")));
         System.out.println("会话：" + session.id()
                 + (resumed ? "（恢复 " + session.history().size() + " 条历史）" : "（新建）"));
+        System.out.println("审批：" + tools.mode().label() + "（/mode 切换）");
         System.out.println("输入 exit 退出，/help 看命令"
                 + (Trace.enabled() ? "（报文观察已开启）" : ""));
         System.out.println();
@@ -263,14 +265,16 @@ public final class Main {
         private final SessionStore store;
         private final AgentLoop agent;
         private final Compactor compactor;
+        private final ToolRegistry tools;
         private final Scanner scanner;
         private Session session;
 
-        Shell(SessionStore store, AgentLoop agent, Compactor compactor, Session session,
-              Scanner scanner) {
+        Shell(SessionStore store, AgentLoop agent, Compactor compactor, ToolRegistry tools,
+              Session session, Scanner scanner) {
             this.store = store;
             this.agent = agent;
             this.compactor = compactor;
+            this.tools = tools;
             this.session = session;
             this.scanner = scanner;
         }
@@ -318,6 +322,7 @@ public final class Main {
                 case "/compact" -> compact();
                 case "/sessions" -> sessions();
                 case "/use" -> use(parts);
+                case "/mode" -> mode(parts);
                 case "/trace" -> trace(parts);
                 default -> System.out.println("  不认识的命令：" + parts[0] + "。输入 /help 看看有哪些");
             }
@@ -419,9 +424,38 @@ public final class Main {
             System.out.println("    /compact        手动压缩一次上下文");
             System.out.println("    /sessions       列出所有会话（id + 条数 + 修改时间）");
             System.out.println("    /use <id>       切换到指定会话");
+            System.out.println("    /mode [档位]    查看或切换审批档位");
             System.out.println("    /trace on|off   开关报文观察（原始 JSON 打到 stderr）");
             System.out.println("    /help           显示这份帮助");
             System.out.println("    exit / quit     退出");
+        }
+
+        /** /mode —— 查看或切换审批档位。 */
+        private void mode(String[] parts) {
+            if (parts.length < 2) {
+                System.out.println("  当前档位：" + tools.mode().label()
+                        + "（" + tools.mode() + "）");
+                System.out.println("    confirm  变更前确认 —— 读随便，改文件和跑命令都问你");
+                System.out.println("    auto     自主模式   —— 只在写文件时问，读和跑命令放行");
+                System.out.println("    full     完全访问   —— 什么都不问（危险）");
+                System.out.println("  切换：/mode auto");
+                return;
+            }
+            ApprovalMode target = switch (parts[1].toLowerCase(Locale.ROOT)) {
+                case "confirm", "确认" -> ApprovalMode.CONFIRM_CHANGES;
+                case "auto", "自主" -> ApprovalMode.AUTO;
+                case "full", "完全" -> ApprovalMode.FULL_ACCESS;
+                default -> null;
+            };
+            if (target == null) {
+                System.out.println("  不认识的档位：" + parts[1] + "。可选：confirm / auto / full");
+                return;
+            }
+            tools.mode(target);
+            System.out.println("  已切到：" + target.label());
+            if (target == ApprovalMode.FULL_ACCESS) {
+                System.out.println("  ⚠ 完全访问：模型改文件、跑命令都不会再问你");
+            }
         }
 
         /**

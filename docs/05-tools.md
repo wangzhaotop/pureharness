@@ -327,18 +327,47 @@ java -cp "target/classes:target/test-classes:$(cat target/cp.txt)" cn.codez.pure
 
 沙箱、白名单、危险参数黑名单——都是"事先设计"。但模型会犯错，会判断失误，会被诱导。**真正可靠的那道闸是"执行前问一句"。**
 
-工具自己声明危不危险：
+工具自己声明风险等级：
 
 ```java
 public interface Tool {
-    /** 有副作用的工具必须返回 true */
-    default boolean requiresApproval() {
-        return false;
+    /** 默认 LOW：只读操作不打扰用户 */
+    default Risk risk(Map<String, Object> arguments) {
+        return Risk.LOW;
     }
 }
 ```
 
-只有 `fs_write` 和 `run_command` 返回 `true`。读文件、查时间、算数不烦你——**每次读文件都弹一次确认，没人受得了，最后你会条件反射按 y，审批就形同虚设**。
+| 等级 | 谁 | 依据 |
+|---|---|---|
+| `LOW` | `fs_read` `fs_glob` `fs_grep` `get_time` `calculator` | 只看不改 |
+| `MEDIUM` | `run_command` `task` | 不改状态，但可能泄露信息或间接操作 |
+| `HIGH` | `fs_write` | 会改东西 |
+
+**为什么不用布尔值**：只有"危险/安全"两档，"自主模式"就表达不出来——它要的是"低风险放行、高风险才问"。**分级是分档的前提。**
+
+注意 `risk()` 收参数：同一个 `run_command`，跑 `ls` 和跑 `find / -name '*.log'` 不是一个量级。风险是"这个工具 + 这些参数"，不是工具本身。
+
+然后三档模式决定哪些等级会打扰你：
+
+```java
+public enum ApprovalMode {
+    CONFIRM_CHANGES,   // 非只读都问
+    AUTO,              // 只问 HIGH
+    FULL_ACCESS        // 不问
+}
+```
+
+跑出来的实际效果（`/mode` 命令切换）：
+
+```
+档位              读  命令  写
+变更前确认          放   问     问
+自主模式            放   放     问
+完全访问            放   放     放
+```
+
+这三行就是 Codex 那个下拉菜单背后的全部逻辑——**机制一样，差的只是策略**。
 
 注册表在执行的路上拦一下：
 

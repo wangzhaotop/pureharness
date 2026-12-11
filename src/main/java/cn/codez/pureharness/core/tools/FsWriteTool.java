@@ -1,6 +1,7 @@
 package cn.codez.pureharness.core.tools;
 
 import cn.codez.pureharness.core.Args;
+import cn.codez.pureharness.core.Risk;
 import cn.codez.pureharness.core.Schema;
 import cn.codez.pureharness.core.Tool;
 import cn.codez.pureharness.core.Workspace;
@@ -52,10 +53,10 @@ public final class FsWriteTool implements Tool {
                 .build();
     }
 
-    /** 会覆盖文件内容，必须问一句。 */
+    /** 会覆盖文件内容，最高风险——任何档位下都要问。 */
     @Override
-    public boolean requiresApproval() {
-        return true;
+    public Risk risk(Map<String, Object> arguments) {
+        return Risk.HIGH;
     }
 
     @Override

@@ -52,6 +52,7 @@ public final class ApprovalCheck {
             testDeny(workspace);
             testAlways(workspace);
             testSubAgentAlsoAsks(workspace);
+            testModes(workspace);
         } finally {
             deleteRecursively(temp);
         }
@@ -179,6 +180,60 @@ public final class ApprovalCheck {
         System.out.println("   审批被调用 " + asked.get() + " 次");
         check("子代理的写操作触发了审批", asked.get() == 1);
         check("被拒后文件没被创建", !Files.exists(workspace.resolve("h.txt")));
+    }
+
+    /**
+     * ⑥ 三档模式 × 三个风险等级。
+     * <p>
+     * 这张表就是 Codex 那个下拉菜单背后的全部逻辑。
+     */
+    private static void testModes(Workspace workspace) {
+        System.out.println();
+        System.out.println("⑥ 三档模式（读=LOW / 命令=MEDIUM / 写=HIGH）");
+        System.out.println("   档位              读  命令  写");
+
+        for (ApprovalMode mode : ApprovalMode.values()) {
+            AtomicInteger asked = new AtomicInteger();
+
+            ToolRegistry registry = new ToolRegistry()
+                    .mode(mode)
+                    .approver((tool, arguments) -> {
+                        asked.incrementAndGet();
+                        return Approver.Decision.ALLOW;
+                    })
+                    .register(new FsReadTool(workspace))
+                    .register(new cn.codez.pureharness.core.tools.RunCommandTool(workspace))
+                    .register(new FsWriteTool(workspace));
+
+            registry.execute("fs_read", "{\"path\":\"a.txt\"}");
+            int afterRead = asked.get();
+            registry.execute("run_command", "{\"command\":\"ls\"}");
+            int afterCommand = asked.get();
+            registry.execute("fs_write",
+                    "{\"path\":\"mode-" + mode + ".txt\",\"content\":\"x\"}");
+            int afterWrite = asked.get();
+
+            String marks = String.format("%-16s %s   %s     %s",
+                    mode.label(),
+                    afterRead > 0 ? "问" : "放",
+                    afterCommand > afterRead ? "问" : "放",
+                    afterWrite > afterCommand ? "问" : "放");
+            System.out.println("   " + marks);
+
+            switch (mode) {
+                case CONFIRM_CHANGES -> {
+                    check("CONFIRM_CHANGES：读不问", afterRead == 0);
+                    check("CONFIRM_CHANGES：命令要问", afterCommand == 1);
+                    check("CONFIRM_CHANGES：写要问", afterWrite == 2);
+                }
+                case AUTO -> {
+                    check("AUTO：读不问", afterRead == 0);
+                    check("AUTO：命令不问", afterCommand == 0);
+                    check("AUTO：写要问", afterWrite == 1);
+                }
+                case FULL_ACCESS -> check("FULL_ACCESS：一次都不问", afterWrite == 0);
+            }
+        }
     }
 
     /** 按 system 提示区分主代理和子代理。 */

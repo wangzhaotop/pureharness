@@ -1,6 +1,7 @@
 package cn.codez.pureharness.core.tools;
 
 import cn.codez.pureharness.core.Args;
+import cn.codez.pureharness.core.Risk;
 import cn.codez.pureharness.core.Schema;
 import cn.codez.pureharness.core.Tool;
 import cn.codez.pureharness.core.Workspace;
@@ -106,10 +107,14 @@ public final class RunCommandTool implements Tool {
     /**
      * 白名单之外还有参数黑名单、路径限制等等，但都不够硬。
      * 真正可靠的那道闸是"问用户一句"。
+     * <p>
+     * 标 MEDIUM 而不是 HIGH：白名单已经限制了能跑什么，剩下主要是"看"的风险
+     * （比如 {@code find /} 能扫到工作区外的文件）。所以"自主模式"下放行它、
+     * 但每条命令进日志——真正需要盯的是 {@code fs_write}。
      */
     @Override
-    public boolean requiresApproval() {
-        return true;
+    public Risk risk(Map<String, Object> arguments) {
+        return Risk.MEDIUM;
     }
 
     @Override

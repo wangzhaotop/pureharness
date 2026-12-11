@@ -5,6 +5,7 @@ import cn.codez.pureharness.core.Approver;
 import cn.codez.pureharness.core.Args;
 import cn.codez.pureharness.core.Compactor;
 import cn.codez.pureharness.core.LoopListener;
+import cn.codez.pureharness.core.Risk;
 import cn.codez.pureharness.core.Schema;
 import cn.codez.pureharness.core.TokenEstimator;
 import cn.codez.pureharness.core.Tool;
@@ -140,6 +141,15 @@ public final class SubAgentTool implements Tool {
     public SubAgentTool approver(Approver approver) {
         this.approver = approver;
         return this;
+    }
+
+    /**
+     * 标 MEDIUM：子代理本身不改东西，但它拿着写文件的工具。
+     * "自主模式"下派子代理不问，可它内部的写操作照样会被自己的 registry 拦下。
+     */
+    @Override
+    public Risk risk(Map<String, Object> arguments) {
+        return Risk.MEDIUM;
     }
 
     @Override
