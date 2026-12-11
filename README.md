@@ -5,8 +5,10 @@
 **不引用任何 LLM 官方 SDK**，从 `java.net.http.HttpClient` 开始写，把"一次对话"拆到字节级别看清。
 
 ```
-21 个类 · 2121 行主代码 · 884 行自检 · 零 LLM 依赖
+28 个类 · 2845 行主代码 · 1079 行自检 · 零 LLM 依赖
 ```
+
+7 个工具：查时间、四则运算、读文件、找文件、搜内容、写文件、跑只读命令。
 
 ---
 
@@ -67,10 +69,17 @@ pureharness/
 │       ├── ToolRegistry.java    注册表 + 执行
 │       ├── Schema.java          JSON Schema 构造器
 │       ├── LoopListener.java    循环观察钩子
+│       ├── Workspace.java       文件沙箱（防路径穿越）
+│       ├── Args.java            工具参数取值
 │       └── tools/
-│           ├── GetTimeTool.java
-│           └── CalculatorTool.java
-└── src/test/java/               7 个自检，全部零依赖、不联网
+│           ├── GetTimeTool.java      查时间
+│           ├── CalculatorTool.java   四则运算
+│           ├── FsReadTool.java       读文件（带行号、分段）
+│           ├── FsGlobTool.java       按模式找文件
+│           ├── FsGrepTool.java       正则搜内容
+│           ├── FsWriteTool.java      写文件
+│           └── RunCommandTool.java   跑只读命令（白名单 + 不走 shell）
+└── src/test/java/               8 个自检，全部零依赖、不联网
 ```
 
 ---
@@ -130,6 +139,29 @@ AI > The user asks for current time and a calculation. Both independent, call in
 
 第一行灰色的是模型的**思考过程**（推理模型）。它自己判断出"两个任务独立，可以并行"，一次要了两个工具。
 
+**让它读自己的源码：**
+
+```
+你 > 统计一下这个项目 llm 包有几个 java 类、总共多少行代码
+AI > 我需要先找到所有 Java 文件，然后统计行数...
+  ⚙ 调用 run_command {"command": "find src/main/java/cn/codez/pureharness/llm -name '*.java' -exec wc -l {} +"}
+  ↩ 151 src/main/java/cn/codez/pureharness/llm/MockChatModel.java
+    119 src/main/java/cn/codez/pureharness/llm/ModelConfig.java
+    ...（省略）
+  ⚙ 调用 calculator {"expression": "61+103+68+120+151+119+343+123+118+49+84+33+45"}
+  ↩ 1417
+
+`cn.codez.pureharness.llm` 包统计如下：
+
+| 范围 | Java 类数 | 行数 |
+|---|---|---|
+| 主代码 | 13 | 1417 |
+| 测试代码 | 5 | 639 |
+| 合计 | 18 | 2056 |
+```
+
+它自己决定先 `find` 再 `wc` 再 `calculator` 求和——三个工具串起来，没人告诉它顺序。
+
 ---
 
 ## 核心：AgentLoop 只有四步
@@ -166,7 +198,7 @@ Anthropic 在《Building effective agents》里说：表现最好的 Agent 实�
 | 2 | `ChatResponse` / `Usage` | 拆开模型的回复，包括 `choices[0]` 这个坑 |
 | 3 | `ChatModel` / `OpenAiChatModel` | 真的发出一个 HTTP 请求 |
 | 4 | `SseStream` / `chatStream` | 逐字打印，并把碎片的 `tool_calls` 拼回来 |
-| 5 | `Tool` / `ToolRegistry` | 让模型能操作真实世界 |
+| 5 | `Tool` / `ToolRegistry` / `Workspace` | 让模型能操作真实世界，同时不把机器交出去 |
 | 6 | `AgentLoop` | 它自己决定调什么工具，转多少轮 |
 
 ---
@@ -187,6 +219,7 @@ java -cp "$CP" cn.codez.pureharness.llm.ChatStreamCheck     # SSE / 分片 / 推
 java -cp "$CP" cn.codez.pureharness.llm.MockRetryCheck      # Mock / 重试 / 配置
 java -cp "$CP" cn.codez.pureharness.core.AgentLoopCheck     # 循环 / 并行工具 / 死循环保护
 java -cp "$CP" cn.codez.pureharness.core.ToolSchemaCheck    # 工具定义字节稳定性
+java -cp "$CP" cn.codez.pureharness.core.ToolsCheck         # 沙箱越界 / 命令白名单 / shell 注入
 ```
 
 ---
@@ -222,6 +255,32 @@ if (tool == null) {
 **压缩会破缓存**
 
 改写历史前缀 = 已缓存的部分全丢。所以要么攒久一点一次压，要么只压很老的部分。
+
+**文件操作关在沙箱里**
+
+`Workspace.resolve()` 把路径 `normalize()` 之后检查它还在不在根目录下面：
+
+```
+/Users/me/project  +  ../../../etc/passwd
+  → normalize → /Users/etc/passwd
+  → startsWith(/Users/me/project) 为 false → 拒绝
+```
+
+不拦的话，模型一句 `../../.ssh/id_rsa` 就把你的私钥读走了。
+
+**命令不走 shell**
+
+`RunCommandTool` 把命令手动切成 token 数组，交给 `ProcessBuilder` 直接执行，中间没有 `/bin/sh`。
+
+如果走 shell，`ls; rm -rf ~` 里第一个 token 是合法的 `ls`，白名单能过，然后 shell 会把后面那句也执行了。
+
+**白名单挡不住 shell 注入——唯一可靠的办法是不给它 shell。**
+
+代价是 `|` `>` `&&` 都不工作。想要管道，就多调几次工具。
+
+**命令白名单只放只读**
+
+`ls` `find` `wc` `grep` `git status` 放行，`rm` `mv` `curl` `git push` 一律拒绝。改文件有专门的 `fs_write`，不需要模型自己拼命令。
 
 ---
 

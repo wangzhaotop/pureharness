@@ -4,8 +4,14 @@ import cn.codez.pureharness.core.AgentLoop;
 import cn.codez.pureharness.core.LoopListener;
 import cn.codez.pureharness.core.Tool;
 import cn.codez.pureharness.core.ToolRegistry;
+import cn.codez.pureharness.core.Workspace;
 import cn.codez.pureharness.core.tools.CalculatorTool;
+import cn.codez.pureharness.core.tools.FsGlobTool;
+import cn.codez.pureharness.core.tools.FsGrepTool;
+import cn.codez.pureharness.core.tools.FsReadTool;
+import cn.codez.pureharness.core.tools.FsWriteTool;
 import cn.codez.pureharness.core.tools.GetTimeTool;
+import cn.codez.pureharness.core.tools.RunCommandTool;
 import cn.codez.pureharness.llm.ChatModel;
 import cn.codez.pureharness.llm.LlmException;
 import cn.codez.pureharness.llm.ModelConfig;
@@ -39,19 +45,34 @@ public final class Main {
         Trace.enable(Arrays.asList(args).contains("--trace"));
 
         ChatModel model = ModelConfig.create();
+        Workspace workspace = Workspace.currentDir();
 
         ToolRegistry tools = new ToolRegistry()
                 .register(new GetTimeTool())
-                .register(new CalculatorTool());
+                .register(new CalculatorTool())
+                .register(new FsReadTool(workspace))
+                .register(new FsGlobTool(workspace))
+                .register(new FsGrepTool(workspace))
+                .register(new FsWriteTool(workspace))
+                .register(new RunCommandTool(workspace));
 
-        AgentLoop agent = new AgentLoop(model, tools, 8,
+        AgentLoop agent = new AgentLoop(model, tools, 10,
                 delta -> System.out.print(delta), PRINTER)
                 // 推理模型的思考内容用灰色输出，跟正文区分开
                 .onReasoning(delta -> System.out.print("\033[90m" + delta + "\033[0m"));
-        agent.system("你是一个助手。需要查时间或算数时必须调用工具，不要自己心算或猜测。");
+        agent.system("""
+                你是一个跑在命令行里的编程助手，能读写文件、搜索代码、执行只读命令。
+
+                工作习惯：
+                - 找东西先用 fs_glob / fs_grep 缩小范围，别一上来就读整个文件
+                - 读文件用 offset/limit 分段，不要一次读完几千行
+                - 需要算数或查时间时调用工具，不要心算或猜
+                - 说不确定的事之前，先查证
+                """);
 
         System.out.println("pureharness —— 手搓的 Agent Harness");
         System.out.println("模型：" + ModelConfig.describe());
+        System.out.println("工作区：" + workspace.root());
         System.out.println("工具：" + tools.all().stream().map(Tool::name).collect(Collectors.joining(", ")));
         System.out.println("输入 exit 退出" + (Trace.enabled() ? "（报文观察已开启）" : ""));
         System.out.println();
