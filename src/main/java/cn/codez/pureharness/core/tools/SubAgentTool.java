@@ -81,7 +81,8 @@ public final class SubAgentTool implements Tool {
     public String description() {
         return "派一个独立的子代理去做调研类任务（读代码、找文件、搜内容、跑只读命令），"
                 + "它有自己的上下文，只把结论带回来。适合'要读很多文件才能回答'的问题，"
-                + "这样你的主上下文不会被源码细节塞满。简单的单文件读取不要用它，直接 fs_read 更快。";
+                + "这样你的主上下文不会被源码细节塞满。简单的单文件读取不要用它，直接 fs_read 更快。"
+                + "注意：子代理看不到你现在的对话，任务和背景都得靠参数传过去。";
     }
 
     @Override
@@ -89,12 +90,21 @@ public final class SubAgentTool implements Tool {
         return Schema.object()
                 .string("prompt", "交给子代理的任务描述。它看不到当前对话，所以必须自包含："
                         + "把要找什么、看哪些文件、要回答什么都说清楚", true)
+                .string("context", "可选。从当前对话里挑出跟这个任务相关的背景——用户的要求、"
+                        + "已确认的事实、约束条件（比如'答案用中文''只读不要改文件'）。"
+                        + "子代理看不到我们的对话，这段是它唯一的背景来源。", false)
                 .build();
     }
 
     @Override
     public String execute(Map<String, Object> args) {
         String prompt = Args.require(args, "prompt");
+        String context = Args.str(args, "context", "");
+
+        // 把背景和任务分开写，子代理更容易分清"什么是已知的、什么是要做的"
+        String fullPrompt = context.isBlank()
+                ? prompt
+                : "【背景】\n" + context.strip() + "\n\n【任务】\n" + prompt;
 
         // 只读工具集：没有 fs_write，也没有 task 自己（防递归）
         ToolRegistry readOnlyTools = new ToolRegistry()
@@ -115,7 +125,7 @@ public final class SubAgentTool implements Tool {
                         """)
                 .compactor(new Compactor(model, SUB_COMPACT_TOKENS, SUB_KEEP_RECENT));
 
-        String answer = sub.run(prompt);
+        String answer = sub.run(fullPrompt);
 
         // 把"这次调研花了多少"一并带回去，主代理（和你）能看见子代理的代价
         int messages = sub.history().size();

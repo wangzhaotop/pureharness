@@ -47,6 +47,7 @@ public final class SubAgentCheck {
             testIsolation(workspace);
             testReadOnly(workspace);
             testNoRecursion(workspace);
+            testContextPassing(workspace);
         } finally {
             deleteRecursively(temp);
         }
@@ -150,6 +151,41 @@ public final class SubAgentCheck {
         check("子代理没有 task 工具", subToolResult.contains("不存在名为 task 的工具"));
     }
 
+    /** ④ context 参数能把主对话的背景带过去。 */
+    private static void testContextPassing(Workspace workspace) {
+        System.out.println();
+        System.out.println("④ context 参数：把背景带进子代理");
+
+        Router router = new Router(
+                new MockChatModel()
+                        .thenToolCall("c1", "task", "{\"prompt\":\"找出最长的类\","
+                                + "\"context\":\"用户要求用中文回答，并且给具体行数\"}")
+                        .thenReply("最长的是 X"),
+                new MockChatModel().thenReply("X 是 343 行"));
+
+        AgentLoop main = new AgentLoop(router,
+                new ToolRegistry().register(new SubAgentTool(router, workspace)), 5);
+        main.run("找出最长的类");
+
+        String seen = router.subPrompts().get(0);
+        System.out.println("   子代理收到的 user 消息：");
+        seen.lines().forEach(line -> System.out.println("     " + line));
+        check("背景被拼进去了", seen.contains("【背景】") && seen.contains("用户要求用中文回答"));
+        check("任务被拼进去了", seen.contains("【任务】") && seen.contains("找出最长的类"));
+
+        // 不传 context 时不应该凭空多出一段
+        Router plain = new Router(
+                new MockChatModel()
+                        .thenToolCall("c1", "task", "{\"prompt\":\"只做这个\"}")
+                        .thenReply("好"),
+                new MockChatModel().thenReply("done"));
+        new AgentLoop(plain, new ToolRegistry().register(new SubAgentTool(plain, workspace)), 5)
+                .run("跑一下");
+        String seenPlain = plain.subPrompts().get(0);
+        check("不传 context 时没有【背景】段", !seenPlain.contains("【背景】"));
+        check("prompt 原样传下去", seenPlain.equals("只做这个"));
+    }
+
     // ============================================================
     // 测试替身
     // ============================================================
@@ -159,12 +195,17 @@ public final class SubAgentCheck {
 
         private final MockChatModel mainScript;
         private final ChatModel subScript;
+        private final List<String> subPrompts = new ArrayList<>();
         private int mainCalls;
         private int subCalls;
 
         Router(MockChatModel mainScript, ChatModel subScript) {
             this.mainScript = mainScript;
             this.subScript = subScript;
+        }
+
+        List<String> subPrompts() {
+            return subPrompts;
         }
 
         @Override
@@ -178,6 +219,11 @@ public final class SubAgentCheck {
                     Message.SYSTEM.equals(m.role()) && m.content().contains("调研助手"));
             if (isSub) {
                 subCalls++;
+                // 记下子代理收到的第一条 user 消息（就是传进去的任务）
+                messages.stream()
+                        .filter(m -> Message.USER.equals(m.role()))
+                        .findFirst()
+                        .ifPresent(m -> subPrompts.add(m.content()));
                 return subScript.chat(messages, tools);
             }
             mainCalls++;
