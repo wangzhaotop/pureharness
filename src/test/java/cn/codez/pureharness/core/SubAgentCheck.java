@@ -45,7 +45,7 @@ public final class SubAgentCheck {
             System.out.println();
 
             testIsolation(workspace);
-            testReadOnly(workspace);
+            testWritePermission(workspace);
             testNoRecursion(workspace);
             testContextPassing(workspace);
         } finally {
@@ -103,52 +103,64 @@ public final class SubAgentCheck {
         check("子代理调用次数 = 2", router.subCalls == 2);
     }
 
-    /** ② 子代理拿不到写文件工具。 */
-    private static void testReadOnly(Workspace workspace) {
+    /** ② 默认能写，只读模式下不能写。 */
+    private static void testWritePermission(Workspace workspace) {
         System.out.println();
-        System.out.println("② 子代理只读：拿不到 fs_write");
+        System.out.println("② 写权限：默认能写，只读模式下不能");
 
-        RecordingModel sub = new RecordingModel(new MockChatModel()
-                .thenToolCall("s1", "fs_write", "{\"path\":\"a.txt\",\"content\":\"改掉\"}")
-                .thenReply("我改不了"));
+        String withWrite = subToolResult(workspace, "fs_write",
+                "{\"path\":\"a.txt\",\"content\":\"改掉\"}", false);
+        System.out.println("   默认模式：" + firstLine(withWrite));
+        // 注意要同时验"非空"——空字符串也能通过 contains 的反向断言，那是假通过
+        check("默认模式有 fs_write", !withWrite.isBlank() && !withWrite.contains("不存在名为 fs_write"));
 
-        Router router = new Router(
-                new MockChatModel()
-                        .thenToolCall("c1", "task", "{\"prompt\":\"把 a.txt 改成 bye\"}")
-                        .thenReply("子代理说改不了"),
-                sub);
-
-        AgentLoop main = new AgentLoop(router,
-                new ToolRegistry().register(new SubAgentTool(router, workspace)), 5);
-        main.run("把 a.txt 改成 bye");
-
-        String subToolResult = sub.toolResults().stream().findFirst().orElse("");
-        System.out.println("   子代理收到的工具结果：" + subToolResult);
-        check("子代理被拒绝", subToolResult.contains("不存在名为 fs_write 的工具"));
+        String noWrite = subToolResult(workspace, "fs_write",
+                "{\"path\":\"a.txt\",\"content\":\"改掉\"}", true);
+        System.out.println("   只读模式：" + firstLine(noWrite));
+        check("只读模式没有 fs_write", noWrite.contains("不存在名为 fs_write"));
     }
 
-    /** ③ 子代理拿不到 task 自己，不会无限套娃。 */
+    /** ③ 两种模式下都拿不到 task 自己。 */
     private static void testNoRecursion(Workspace workspace) {
         System.out.println();
-        System.out.println("③ 子代理不能递归");
+        System.out.println("③ 子代理不能递归（两种模式都验）");
 
+        String full = subToolResult(workspace, "task", "{\"prompt\":\"再派一个\"}", false);
+        System.out.println("   默认模式：" + firstLine(full));
+        check("默认模式没有 task", full.contains("不存在名为 task"));
+
+        String ro = subToolResult(workspace, "task", "{\"prompt\":\"再派一个\"}", true);
+        System.out.println("   只读模式：" + firstLine(ro));
+        check("只读模式也没有 task", ro.contains("不存在名为 task"));
+    }
+
+    /**
+     * 让子代理去调一个工具，把子代理收到的工具结果捞回来。
+     * 这是最直接的验法——不看代码，看它实际拿到了什么。
+     */
+    private static String subToolResult(Workspace workspace, String toolName,
+                                        String argumentsJson, boolean readOnly) {
         RecordingModel sub = new RecordingModel(new MockChatModel()
-                .thenToolCall("s1", "task", "{\"prompt\":\"再派一个\"}")
-                .thenReply("我派不了"));
+                .thenToolCall("s1", toolName, argumentsJson)
+                .thenReply("好"));
 
         Router router = new Router(
                 new MockChatModel()
-                        .thenToolCall("c1", "task", "{\"prompt\":\"派个子代理再派一个\"}")
-                        .thenReply("子代理说派不了"),
+                        .thenToolCall("c1", "task", "{\"prompt\":\"做点事\"}")
+                        .thenReply("done"),
                 sub);
 
-        AgentLoop main = new AgentLoop(router,
-                new ToolRegistry().register(new SubAgentTool(router, workspace)), 5);
-        main.run("派个子代理再派一个");
+        SubAgentTool tool = new SubAgentTool(router, workspace);
+        if (readOnly) {
+            tool.readOnly(true);
+        }
 
-        String subToolResult = sub.toolResults().stream().findFirst().orElse("");
-        System.out.println("   子代理收到的工具结果：" + subToolResult);
-        check("子代理没有 task 工具", subToolResult.contains("不存在名为 task 的工具"));
+        new AgentLoop(router, new ToolRegistry().register(tool), 5).run("跑一下");
+        return sub.toolResults().stream().findFirst().orElse("");
+    }
+
+    private static String firstLine(String text) {
+        return text.lines().findFirst().orElse("");
     }
 
     /** ④ context 参数能把主对话的背景带过去。 */
@@ -215,8 +227,10 @@ public final class SubAgentCheck {
 
         @Override
         public ChatResponse chat(List<Message> messages, List<Map<String, Object>> tools) {
+            // 子代理的 system 有两种：只读模式是"调研助手"，全量模式是"独立的执行者"
             boolean isSub = messages.stream().anyMatch(m ->
-                    Message.SYSTEM.equals(m.role()) && m.content().contains("调研助手"));
+                    Message.SYSTEM.equals(m.role())
+                            && (m.content().contains("调研助手") || m.content().contains("独立的执行者")));
             if (isSub) {
                 subCalls++;
                 // 记下子代理收到的第一条 user 消息（就是传进去的任务）

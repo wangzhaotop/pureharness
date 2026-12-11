@@ -53,10 +53,40 @@ public final class SubAgentTool implements Tool {
     /** 子代理压缩时保留几条原文。 */
     private static final int SUB_KEEP_RECENT = 4;
 
+    /** 只读模式的 system。 */
+    private static final String READ_ONLY_SYSTEM = """
+            你是一个调研助手。只能用只读工具查资料——你没有写文件的工具。
+
+            做完之后用简洁的中文给出结论：
+            - 直接说结论，不要复述过程
+            - 涉及数字、文件路径、代码位置时给具体值
+            - 查不到就说查不到，不要编
+            """;
+
+    /** 可读写的 system。 */
+    private static final String FULL_SYSTEM = """
+            你是一个独立的执行者。可以读代码、改文件、跑只读命令。
+
+            工作方式：
+            - 找东西先用 fs_glob / fs_grep 缩小范围，别一上来就读整个文件
+            - 读文件用 offset/limit 分段，不要一次读完几千行
+            - 改文件用 fs_write；写之前先把原内容读出来，别凭印象覆盖
+
+            做完之后用简洁的中文汇报：做了什么、改了哪些文件、结果如何。
+            不要复述过程，也不要贴大段代码。
+            """;
+
     private final ChatModel model;
     private final Workspace workspace;
     private final int maxRounds;
     private final LoopListener listener;
+
+    /**
+     * 只读模式。默认 false（可以读写）。
+     * <p>
+     * 打开后子代理只能看不能改——适合"纯调研"场景，也适合你还没完全信任它的时候。
+     */
+    private boolean readOnly;
 
     public SubAgentTool(ChatModel model, Workspace workspace) {
         this(model, workspace, DEFAULT_MAX_ROUNDS, LoopListener.NOOP);
@@ -72,6 +102,33 @@ public final class SubAgentTool implements Tool {
         this.listener = listener == null ? LoopListener.NOOP : listener;
     }
 
+    /**
+     * 子代理的工具集。
+     * <p>
+     * <b>永远不注册 {@code task} 自己</b>——否则一个请求能派生无数个 agent。
+     * 这是唯一一条不能松的约束：给不给写权限是策略问题，防递归是正确性问题。
+     */
+    private ToolRegistry buildTools() {
+        ToolRegistry registry = new ToolRegistry()
+                .register(new FsReadTool(workspace))
+                .register(new FsGlobTool(workspace))
+                .register(new FsGrepTool(workspace))
+                .register(new RunCommandTool(workspace))
+                .register(new GetTimeTool())
+                .register(new CalculatorTool());
+
+        if (!readOnly) {
+            registry.register(new FsWriteTool(workspace));
+        }
+        return registry;
+    }
+
+    /** 只读模式：子代理只能看不能改。 */
+    public SubAgentTool readOnly(boolean on) {
+        this.readOnly = on;
+        return this;
+    }
+
     @Override
     public String name() {
         return "task";
@@ -79,8 +136,8 @@ public final class SubAgentTool implements Tool {
 
     @Override
     public String description() {
-        return "派一个独立的子代理去做调研类任务（读代码、找文件、搜内容、跑只读命令），"
-                + "它有自己的上下文，只把结论带回来。适合'要读很多文件才能回答'的问题，"
+        return "派一个独立的子代理去完成一个自包含的任务。它有自己的上下文，只把结果带回来。"
+                + "适合'要读很多文件才能完成'的活——调研、统计、批量重构、改多个文件。"
                 + "这样你的主上下文不会被源码细节塞满。简单的单文件读取不要用它，直接 fs_read 更快。"
                 + "注意：子代理看不到你现在的对话，任务和背景都得靠参数传过去。";
     }
@@ -106,23 +163,8 @@ public final class SubAgentTool implements Tool {
                 ? prompt
                 : "【背景】\n" + context.strip() + "\n\n【任务】\n" + prompt;
 
-        // 只读工具集：没有 fs_write，也没有 task 自己（防递归）
-        ToolRegistry readOnlyTools = new ToolRegistry()
-                .register(new FsReadTool(workspace))
-                .register(new FsGlobTool(workspace))
-                .register(new FsGrepTool(workspace))
-                .register(new RunCommandTool(workspace));
-
-        AgentLoop sub = new AgentLoop(model, readOnlyTools, maxRounds, delta -> { }, listener)
-                .system("""
-                        你是一个调研助手。只用只读工具查资料，不要尝试修改任何文件——
-                        你没有写文件的工具。
-
-                        查完之后用简洁的中文给出结论：
-                        - 直接说结论，不要复述你的查找过程
-                        - 涉及数字、文件路径、代码位置时给具体值
-                        - 查不到就说查不到，不要编
-                        """)
+        AgentLoop sub = new AgentLoop(model, buildTools(), maxRounds, delta -> { }, listener)
+                .system(readOnly ? READ_ONLY_SYSTEM : FULL_SYSTEM)
                 .compactor(new Compactor(model, SUB_COMPACT_TOKENS, SUB_KEEP_RECENT));
 
         String answer = sub.run(fullPrompt);
