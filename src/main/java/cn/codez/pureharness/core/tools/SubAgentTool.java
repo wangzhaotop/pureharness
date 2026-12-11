@@ -1,6 +1,7 @@
 package cn.codez.pureharness.core.tools;
 
 import cn.codez.pureharness.core.AgentLoop;
+import cn.codez.pureharness.core.Approver;
 import cn.codez.pureharness.core.Args;
 import cn.codez.pureharness.core.Compactor;
 import cn.codez.pureharness.core.LoopListener;
@@ -88,6 +89,9 @@ public final class SubAgentTool implements Tool {
      */
     private boolean readOnly;
 
+    /** 人工审批器。子代理要写文件时，同样会问你一句。 */
+    private Approver approver;
+
     public SubAgentTool(ChatModel model, Workspace workspace) {
         this(model, workspace, DEFAULT_MAX_ROUNDS, LoopListener.NOOP);
     }
@@ -129,6 +133,15 @@ public final class SubAgentTool implements Tool {
         return this;
     }
 
+    /**
+     * 挂上审批器。子代理在后台跑，但它的写操作同样要过你这道闸——
+     * 不然"派个子代理去改代码"就成了绕过审批的后门。
+     */
+    public SubAgentTool approver(Approver approver) {
+        this.approver = approver;
+        return this;
+    }
+
     @Override
     public String name() {
         return "task";
@@ -163,7 +176,12 @@ public final class SubAgentTool implements Tool {
                 ? prompt
                 : "【背景】\n" + context.strip() + "\n\n【任务】\n" + prompt;
 
-        AgentLoop sub = new AgentLoop(model, buildTools(), maxRounds, delta -> { }, listener)
+        ToolRegistry subTools = buildTools();
+        if (approver != null) {
+            subTools.approver(approver);
+        }
+
+        AgentLoop sub = new AgentLoop(model, subTools, maxRounds, delta -> { }, listener)
                 .system(readOnly ? READ_ONLY_SYSTEM : FULL_SYSTEM)
                 .compactor(new Compactor(model, SUB_COMPACT_TOKENS, SUB_KEEP_RECENT));
 

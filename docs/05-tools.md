@@ -323,6 +323,78 @@ java -cp "target/classes:target/test-classes:$(cat target/cp.txt)" cn.codez.pure
 java -cp "target/classes:target/test-classes:$(cat target/cp.txt)" cn.codez.pureharness.core.ToolSchemaCheck
 ```
 
+## 最后一道闸：人工审批
+
+沙箱、白名单、危险参数黑名单——都是"事先设计"。但模型会犯错，会判断失误，会被诱导。**真正可靠的那道闸是"执行前问一句"。**
+
+工具自己声明危不危险：
+
+```java
+public interface Tool {
+    /** 有副作用的工具必须返回 true */
+    default boolean requiresApproval() {
+        return false;
+    }
+}
+```
+
+只有 `fs_write` 和 `run_command` 返回 `true`。读文件、查时间、算数不烦你——**每次读文件都弹一次确认，没人受得了，最后你会条件反射按 y，审批就形同虚设**。
+
+注册表在执行的路上拦一下：
+
+```java
+if (approver != null && tool.requiresApproval() && !alwaysAllowed.contains(name)) {
+    Approver.Decision decision = approver.approve(tool, arguments);
+    if (decision == Approver.Decision.DENY) {
+        return "用户拒绝了 " + name + " 的执行。不要重试同样的操作——"
+                + "换个方案，或者直接告诉用户你需要什么。";
+    }
+    if (decision == Approver.Decision.ALWAYS) {
+        alwaysAllowed.add(name);
+    }
+}
+```
+
+跑起来长这样：
+
+```
+  ⚠ 模型想执行 run_command：
+      command = ls
+      [y] 批准  [n] 拒绝  [a] 本次会话都批准 run_command > 
+```
+
+**三个设计点，缺一个就不好用：**
+
+**① 审批放在参数解析之后**
+
+不然你只看到"它想调用 run_command"，看不到"它想跑 `rm -rf src`"。**让人看得到参数，才叫征求同意。**
+
+**② 拒绝不抛异常，返回一段话**
+
+```java
+return "用户拒绝了 ... 不要重试同样的操作——换个方案，或者直接告诉用户你需要什么。";
+```
+
+抛异常的话 `AgentLoop` 直接断了，模型连"我换个办法"的机会都没有。**拒绝也是环境反馈。**
+
+那句"不要重试"是必须的——不写的话模型会原地重试，你拒一次它再来一次。
+
+**③ `ALWAYS` 是本地会话状态，不是全局配置**
+
+记在 `ToolRegistry.alwaysAllowed` 里，进程结束就没了。下次启动重新问。**别把"我信任它"持久化成配置文件**——你今天信任它，不代表明天也是。
+
+`ApprovalCheck` 验五件事：
+
+```
+① 只读工具不触发审批        一次都没问
+② 批准 → 执行              文件真的写了
+③ 拒绝 → 不执行            文件没创建，而且不抛异常
+④ ALWAYS 之后不再问        写 3 次，问 1 次
+⑤ 子代理的写操作也要过审批   否则它就是绕过审批的后门
+```
+
+第 ⑤ 条尤其重要：**如果不给子代理挂审批器, "派个子代理去改代码"就成了绕过审批的后门。** 主代理要你点头，子代理不要，那模型自然会绕道走。
+
 ## 进阶：让工具去派一个 Agent
 
 到这儿所有工具都是"手"——读、写、搜、跑。还有一个工具是"分身"：`SubAgentTool`。

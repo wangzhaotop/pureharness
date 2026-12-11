@@ -31,6 +31,18 @@ public interface Tool {
     Map<String, Object> parameters();
 
     /**
+     * 执行前要不要问用户。
+     * <p>
+     * 默认 false——只读操作（读文件、查时间、算数）问一次就烦一次，没人受得了。
+     * <p>
+     * <b>有副作用的工具必须返回 true</b>：写文件、跑命令、发请求。判断标准很简单：
+     * "这个操作做错了，用户会损失什么吗？"
+     */
+    default boolean requiresApproval() {
+        return false;
+    }
+
+    /**
      * 执行。返回值会作为 {@code role: "tool"} 消息的 content 回填给模型。
      *
      * @param arguments 模型给的参数，已经解析成 Map

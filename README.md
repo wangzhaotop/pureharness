@@ -7,11 +7,11 @@
 **不引用任何 LLM 官方 SDK**，从 `java.net.http.HttpClient` 开始写，把"一次对话"拆到字节级别看清。
 
 ```
-33 个类 · 4103 行主代码 · 1905 行自检 · 零 LLM 依赖
+34 个类 · 4320 行主代码 · 2195 行自检 · 零 LLM 依赖
 ```
 
 8 个工具：查时间、四则运算、读文件、找文件、搜内容、写文件、跑只读命令，以及**派子代理调研**。
-会话落盘、超阈值自动压缩上下文、报文全程可见。
+写文件和跑命令要你点头、会话落盘、超阈值自动压缩上下文、报文全程可见。
 
 ---
 
@@ -78,6 +78,7 @@ pureharness/
 │       ├── Compactor.java       上下文压缩（摘要 + 安全切点 + 截断兜底）
 │       ├── Session.java         一个会话
 │       ├── SessionStore.java    会话落盘（~/.pureharness/sessions/）
+│       ├── Approver.java        人工审批接口
 │       └── tools/
 │           ├── GetTimeTool.java      查时间
 │           ├── CalculatorTool.java   四则运算
@@ -87,7 +88,7 @@ pureharness/
 │           ├── FsWriteTool.java      写文件
 │           ├── RunCommandTool.java   跑只读命令（白名单 + 不走 shell）
 │           └── SubAgentTool.java     派子代理（独立上下文，只读，不可递归）
-├── src/test/java/               11 个自检，全部零依赖、不联网
+├── src/test/java/               12 个自检，全部零依赖、不联网
 ├── docs/                        六篇教程（从消息格式到那个循环）
 └── .github/workflows/ci.yml     push 自动跑完 10 个自检
 ```
@@ -261,10 +262,11 @@ java -cp "$CP" cn.codez.pureharness.core.ToolSchemaCheck    # 工具定义字节
 java -cp "$CP" cn.codez.pureharness.core.ToolsCheck         # 沙箱越界 / 命令白名单 / shell 注入
 java -cp "$CP" cn.codez.pureharness.core.CompactorCheck     # token 估算 / 安全切点 / 防抖 / 截断兜底
 java -cp "$CP" cn.codez.pureharness.core.SessionCheck       # 会话落盘往返 / 排序 / 连续失败截断
-java -cp "$CP" cn.codez.pureharness.core.SubAgentCheck      # 上下文隔离 / 只读 / 不可递归
+java -cp "$CP" cn.codez.pureharness.core.SubAgentCheck      # 上下文隔离 / 写权限 / 不可递归
+java -cp "$CP" cn.codez.pureharness.core.ApprovalCheck      # 审批 / 拒绝 / ALWAYS / 子代理也过闸
 ```
 
-11 个自检，一共 120+ 条断言。CI 里每次 push 都会跑一遍。
+12 个自检，一共 130+ 条断言。CI 里每次 push 都会跑一遍。
 
 ---
 
@@ -362,6 +364,31 @@ try {
 ```
 
 **顺序很重要**：先 `compact()` 再 `clear()`。反过来一旦失败，历史就全没了。
+
+**危险工具要你点头**
+
+沙箱、白名单、危险参数黑名单都是"事先设计"。但模型会犯错、会判断失误。真正可靠的那道闸是**执行前问一句**。
+
+```
+  ⚠ 模型想执行 run_command：
+      command = ls
+      [y] 批准  [n] 拒绝  [a] 本次会话都批准 run_command >
+```
+
+只有 `fs_write` 和 `run_command` 声明 `requiresApproval() = true`。读文件、查时间不烦你——
+每次都问，最后你会条件反射按 y，审批就形同虚设。
+
+拒绝不抛异常，回一段话：
+
+```
+用户拒绝了 run_command 的执行。不要重试同样的操作——换个方案，或者直接告诉用户你需要什么。
+```
+
+那句"不要重试"是必须的，不写的话模型会原地重试。**拒绝也是环境反馈。**
+
+`ALWAYS` 只记在内存里，进程结束就忘。别把"我信任它"持久化成配置文件。
+
+**子代理同样过闸**——不挂审批器的话，"派个子代理去改代码"就成了绕过审批的后门。
 
 **子代理：事前隔离，不是事后补救**
 

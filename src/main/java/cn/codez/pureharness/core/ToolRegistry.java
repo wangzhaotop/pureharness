@@ -5,9 +5,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 工具注册表。两件事：把工具转成报文里的 {@code tools} 数组，以及按名字执行工具。
@@ -36,9 +38,21 @@ public final class ToolRegistry {
      */
     private List<Map<String, Object>> cachedSchemas;
 
+    /** 人工审批器。为 null 表示不审批（危险工具直接执行）。 */
+    private Approver approver;
+
+    /** 用户选过"本次会话都批准"的工具，之后不再问。 */
+    private final Set<String> alwaysAllowed = new HashSet<>();
+
     public ToolRegistry register(Tool tool) {
         tools.put(tool.name(), tool);
         cachedSchemas = null;   // 工具变了，缓存失效
+        return this;
+    }
+
+    /** 挂上审批器。只有 {@link Tool#requiresApproval()} 为 true 的工具会被问。 */
+    public ToolRegistry approver(Approver approver) {
+        this.approver = approver;
         return this;
     }
 
@@ -107,6 +121,20 @@ public final class ToolRegistry {
                     : MAPPER.readValue(argumentsJson, MAP_TYPE);
         } catch (Exception e) {
             return "错误：参数不是合法 JSON —— " + argumentsJson;
+        }
+
+        // ===== 人工审批 =====
+        // 放在参数解析之后：审批的人要看得到参数才知道该不该批
+        if (approver != null && tool.requiresApproval() && !alwaysAllowed.contains(name)) {
+            Approver.Decision decision = approver.approve(tool, arguments);
+            if (decision == Approver.Decision.DENY) {
+                // 拒绝不抛异常——回一段话，让模型知道"这条路走不通"
+                return "用户拒绝了 " + name + " 的执行。不要重试同样的操作——"
+                        + "换个方案，或者直接告诉用户你需要什么。";
+            }
+            if (decision == Approver.Decision.ALWAYS) {
+                alwaysAllowed.add(name);
+            }
         }
 
         try {

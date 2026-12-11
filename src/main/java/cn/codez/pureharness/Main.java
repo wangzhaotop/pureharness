@@ -1,6 +1,7 @@
 package cn.codez.pureharness;
 
 import cn.codez.pureharness.core.AgentLoop;
+import cn.codez.pureharness.core.Approver;
 import cn.codez.pureharness.core.Compactor;
 import cn.codez.pureharness.core.LoopListener;
 import cn.codez.pureharness.core.Session;
@@ -27,6 +28,7 @@ import cn.codez.pureharness.llm.Trace;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Scanner;
 import java.util.stream.Collectors;
 
@@ -74,7 +76,13 @@ public final class Main {
         ChatModel model = ModelConfig.create();
         Workspace workspace = Workspace.currentDir();
 
+        // 审批要读 stdin，所以 Scanner 在 main 里建一次，Shell 和审批器共用同一个。
+        // 各建一个会互相抢输入。
+        Scanner scanner = new Scanner(System.in);
+        Approver approver = new CliApprover(scanner);
+
         ToolRegistry tools = new ToolRegistry()
+                .approver(approver)
                 .register(new GetTimeTool())
                 .register(new CalculatorTool())
                 .register(new FsReadTool(workspace))
@@ -82,8 +90,8 @@ public final class Main {
                 .register(new FsGrepTool(workspace))
                 .register(new FsWriteTool(workspace))
                 .register(new RunCommandTool(workspace))
-                // 子代理：独立上下文做调研，只把结论带回来
-                .register(new SubAgentTool(model, workspace, 6, SUB_PRINTER));
+                // 子代理：独立上下文干活，只把结论带回来。它写文件同样要过审批
+                .register(new SubAgentTool(model, workspace, 6, SUB_PRINTER).approver(approver));
 
         Compactor compactor = new Compactor(model,
                 ModelConfig.compactThreshold(), ModelConfig.compactKeepRecent());
@@ -105,7 +113,7 @@ public final class Main {
 
         printBanner(workspace, tools, session, resumed);
 
-        new Shell(store, agent, compactor, session).run();
+        new Shell(store, agent, compactor, session, scanner).run();
     }
 
     /**
@@ -180,6 +188,43 @@ public final class Main {
         }
     };
 
+    /**
+     * 命令行审批：危险工具执行前问一句。
+     * <p>
+     * 输入空行也当"批准"——回车就是同意，符合直觉。
+     * 输入 {@code a} 表示"这个工具本次会话别再问了"，适合你信任它的场景。
+     */
+    private static final class CliApprover implements Approver {
+
+        private final Scanner scanner;
+
+        CliApprover(Scanner scanner) {
+            this.scanner = scanner;
+        }
+
+        @Override
+        public Decision approve(Tool tool, Map<String, Object> arguments) {
+            System.out.println();
+            System.out.println("  ⚠ 模型想执行 " + tool.name() + "：");
+            arguments.forEach((key, value) -> {
+                String text = String.valueOf(value);
+                String shown = text.length() > 200 ? text.substring(0, 200) + "…" : text;
+                System.out.println("      " + key + " = " + shown.replace("\n", " ⏎ "));
+            });
+            System.out.print("      [y] 批准  [n] 拒绝  [a] 本次会话都批准 " + tool.name() + " > ");
+
+            if (!scanner.hasNextLine()) {
+                return Decision.DENY;   // 输入断了（管道结束），当作拒绝
+            }
+            String answer = scanner.nextLine().strip().toLowerCase(Locale.ROOT);
+            return switch (answer) {
+                case "", "y", "yes" -> Decision.ALLOW;
+                case "a", "always" -> Decision.ALWAYS;
+                default -> Decision.DENY;
+            };
+        }
+    }
+
     /** 子代理的输出缩进两层，跟主代理区分开。 */
     private static final LoopListener SUB_PRINTER = new LoopListener() {
 
@@ -218,45 +263,46 @@ public final class Main {
         private final SessionStore store;
         private final AgentLoop agent;
         private final Compactor compactor;
+        private final Scanner scanner;
         private Session session;
 
-        Shell(SessionStore store, AgentLoop agent, Compactor compactor, Session session) {
+        Shell(SessionStore store, AgentLoop agent, Compactor compactor, Session session,
+              Scanner scanner) {
             this.store = store;
             this.agent = agent;
             this.compactor = compactor;
             this.session = session;
+            this.scanner = scanner;
         }
 
         void run() {
-            try (Scanner scanner = new Scanner(System.in)) {
-                while (true) {
-                    System.out.print("你 > ");
-                    if (!scanner.hasNextLine()) {
-                        break;
-                    }
-                    String line = scanner.nextLine().strip();
-                    if (line.isEmpty()) {
-                        continue;
-                    }
-                    if ("exit".equalsIgnoreCase(line) || "quit".equalsIgnoreCase(line)) {
-                        break;
-                    }
-                    if (line.startsWith("/")) {
-                        command(line);
-                        continue;
-                    }
+            while (true) {
+                System.out.print("你 > ");
+                if (!scanner.hasNextLine()) {
+                    break;
+                }
+                String line = scanner.nextLine().strip();
+                if (line.isEmpty()) {
+                    continue;
+                }
+                if ("exit".equalsIgnoreCase(line) || "quit".equalsIgnoreCase(line)) {
+                    break;
+                }
+                if (line.startsWith("/")) {
+                    command(line);
+                    continue;
+                }
 
-                    System.out.print("AI > ");
-                    try {
-                        agent.run(line);
-                        System.out.println();
-                    } catch (LlmException e) {
-                        System.out.println();
-                        System.out.println("[错误] " + e.getMessage());
-                    } finally {
-                        // 每轮结束就落盘：崩溃、断网、直接关窗口，都不该把这次对话丢掉
-                        save();
-                    }
+                System.out.print("AI > ");
+                try {
+                    agent.run(line);
+                    System.out.println();
+                } catch (LlmException e) {
+                    System.out.println();
+                    System.out.println("[错误] " + e.getMessage());
+                } finally {
+                    // 每轮结束就落盘：崩溃、断网、直接关窗口，都不该把这次对话丢掉
+                    save();
                 }
             }
             save();

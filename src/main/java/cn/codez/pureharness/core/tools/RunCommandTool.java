@@ -103,6 +103,15 @@ public final class RunCommandTool implements Tool {
                 .build();
     }
 
+    /**
+     * 白名单之外还有参数黑名单、路径限制等等，但都不够硬。
+     * 真正可靠的那道闸是"问用户一句"。
+     */
+    @Override
+    public boolean requiresApproval() {
+        return true;
+    }
+
     @Override
     public String execute(Map<String, Object> args) throws Exception {
         String command = Args.require(args, "command");

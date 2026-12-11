@@ -52,6 +52,12 @@ public final class FsWriteTool implements Tool {
                 .build();
     }
 
+    /** 会覆盖文件内容，必须问一句。 */
+    @Override
+    public boolean requiresApproval() {
+        return true;
+    }
+
     @Override
     public String execute(Map<String, Object> args) throws Exception {
         Path file = workspace.resolve(Args.require(args, "path"));
