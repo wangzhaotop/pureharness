@@ -100,10 +100,17 @@ public final class AgentLoop {
             // 注意压缩只动 messages，tools 是另一个参数，不受影响
             if (compactor != null && compactor.shouldCompact(history)) {
                 int before = history.size();
-                List<Message> compacted = compactor.compact(history);
-                history.clear();
-                history.addAll(compacted);
-                listener.onCompact(before, history.size());
+                try {
+                    // 顺序很重要：先把结果算出来，成功了才动 history。
+                    // 反过来（先 clear 再 compact）一旦压缩失败，历史就全没了。
+                    List<Message> compacted = compactor.compact(history);
+                    history.clear();
+                    history.addAll(compacted);
+                    listener.onCompact(before, history.size());
+                } catch (Compactor.CompactionException e) {
+                    // 压缩失败（429 / 超时 / 摘要为空）：history 一个字都没动，下轮再试
+                    listener.onCompactFailed(e.getMessage());
+                }
             }
 
             // ===== 1. 调模型 =====

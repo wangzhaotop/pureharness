@@ -1,5 +1,6 @@
 package cn.codez.pureharness.core;
 
+import cn.codez.pureharness.core.tools.GetTimeTool;
 import cn.codez.pureharness.llm.ChatModel;
 import cn.codez.pureharness.llm.ChatResponse;
 import cn.codez.pureharness.llm.Message;
@@ -126,9 +127,9 @@ public final class CompactorCheck {
         check("tool 的 id 对得上", "c1".equals(result.get(2).toolCallId()));
         check("没有孤立在开头的 tool 消息", !Message.TOOL.equals(result.get(1).role()));
 
-        // ========== ⑤ 摘要失败也要能继续 ==========
+        // ========== ⑤ 摘要失败必须抛异常，且不动原历史 ==========
         System.out.println();
-        System.out.println("⑤ 摘要调用失败时的降级");
+        System.out.println("⑤ 摘要调用失败（模拟 429）");
         ChatModel broken = new ChatModel() {
             @Override
             public String modelName() {
@@ -137,14 +138,65 @@ public final class CompactorCheck {
 
             @Override
             public ChatResponse chat(List<Message> messages, List<Map<String, Object>> tools) {
-                throw new IllegalStateException("模拟摘要接口挂了");
+                throw new IllegalStateException("模拟 429 限流");
             }
         };
-        List<Message> degraded = new Compactor(broken, 100, 4).compact(longHistory);
-        System.out.println("   " + degraded.get(0).content().lines()
-                .filter(l -> l.contains("摘要")).findFirst().orElse("(无)"));
-        check("结构仍然合法", Message.SYSTEM.equals(degraded.get(0).role()));
-        check("提示摘要失败", degraded.get(0).content().contains("摘要生成失败"));
+        int beforeSize = longHistory.size();
+        try {
+            new Compactor(broken, 100, 4).compact(longHistory);
+            check("失败应该抛 CompactionException", false);
+        } catch (Compactor.CompactionException e) {
+            check("抛出 CompactionException", true);
+            System.out.println("   " + e.getMessage());
+        }
+        check("原历史一条都没少", longHistory.size() == beforeSize);
+
+        // ========== ⑥ AgentLoop 层：压缩失败后历史保持原样 ==========
+        System.out.println();
+        System.out.println("⑥ AgentLoop 遇到压缩失败时不清历史");
+        MockChatModel scripted = new MockChatModel()
+                .thenToolCall("c1", "get_time", "{}")
+                .thenToolCall("c2", "get_time", "{}")
+                .thenReply("好了");
+
+        ChatModel flaky = new ChatModel() {
+            @Override
+            public String modelName() {
+                return "flaky";
+            }
+
+            @Override
+            public ChatResponse chat(List<Message> messages, List<Map<String, Object>> tools) {
+                boolean isSummaryRequest = messages.stream().anyMatch(m ->
+                        Message.SYSTEM.equals(m.role()) && m.content().contains("对话压缩器"));
+                if (isSummaryRequest) {
+                    throw new IllegalStateException("模拟摘要 429");
+                }
+                return scripted.chat(messages, tools);
+            }
+        };
+
+        ToolRegistry toolRegistry = new ToolRegistry()
+                .register(new cn.codez.pureharness.core.tools.GetTimeTool());
+        List<String> failures = new ArrayList<>();
+        AgentLoop agent = new AgentLoop(flaky, toolRegistry, 5, delta -> { },
+                new LoopListener() {
+                    @Override
+                    public void onCompactFailed(String reason) {
+                        failures.add(reason);
+                    }
+                })
+                .compactor(new Compactor(flaky, 100, 2));
+
+        // 问题写长一点，让估算值超过阈值 100
+        agent.run("帮我看看这个项目的代码有多少行。".repeat(20));
+        System.out.println("   失败回调 " + failures.size() + " 次，历史 "
+                + agent.history().size() + " 条");
+        check("收到了压缩失败通知", !failures.isEmpty());
+        check("tool 消息还在（没被清掉）", agent.history().stream()
+                .anyMatch(m -> Message.TOOL.equals(m.role())));
+        check("user 消息还在", agent.history().stream()
+                .anyMatch(m -> Message.USER.equals(m.role())));
 
         System.out.println();
         System.out.println("结果：" + passed + " 通过, " + failed + " 失败");

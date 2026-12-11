@@ -35,4 +35,8 @@ public interface LoopListener {
     /** 历史被压缩了：从 before 条变成 after 条。 */
     default void onCompact(int before, int after) {
     }
+
+    /** 压缩失败，历史保持原样。通常是摘要调用 429 / 超时。 */
+    default void onCompactFailed(String reason) {
+    }
 }

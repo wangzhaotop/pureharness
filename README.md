@@ -299,6 +299,27 @@ while (cut > 0 && "tool".equals(history.get(cut).role())) {
 插一条 `user` 或 `assistant` 都可能和相邻消息连号，有的网关会拒。拼进 system 最安全——
 它永远是第一条，语义上也对（本来就是背景信息）。
 
+**压缩失败必须放弃，不能降级**
+
+摘要本身是一次模型调用，会 429、会超时、会返回空。
+
+第一版我写的是"失败就塞一句『摘要生成失败』进去"——**这是错的**。历史是没崩，
+但中间那段消息被替换掉了，等于**把内容丢了还假装成功**。
+
+正确做法：抛出 `CompactionException`，调用方保持原历史不动，下轮再试。
+
+```java
+try {
+    List<Message> compacted = compactor.compact(history);
+    history.clear();          // ← 先算出来，成功了才动
+    history.addAll(compacted);
+} catch (Compactor.CompactionException e) {
+    listener.onCompactFailed(e.getMessage());   // history 一个字都没动
+}
+```
+
+**顺序很重要**：先 `compact()` 再 `clear()`。反过来一旦失败，历史就全没了。
+
 **压缩要防抖**
 
 压完还是超阈值 → 下一轮又压 → 每轮都破一次缓存，比不压还贵。

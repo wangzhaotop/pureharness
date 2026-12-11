@@ -98,8 +98,12 @@ public final class Compactor {
 
     /**
      * 压缩。返回一份新历史，不改动传入的 list。
+     * <p>
+     * <b>失败会抛 {@link CompactionException}，调用方必须保持原历史不动。</b>
+     * 不要"降级成一句失败说明"——那等于把消息丢了还假装成功。
      *
      * @return 压缩后的历史；如果没什么可压的，返回原样
+     * @throws CompactionException 摘要调用失败（429、超时、返回空等）
      */
     public List<Message> compact(List<Message> history) {
         if (history == null || history.size() <= keepRecent + 1) {
@@ -154,15 +158,32 @@ public final class Compactor {
         try {
             response = model.chat(request);
         } catch (RuntimeException e) {
-            // 摘要失败不该让整个对话崩掉。退化成一句说明，至少结构是合法的。
-            return "（更早的对话已因超出上下文被丢弃，摘要生成失败：" + e.getMessage() + "）";
+            // 429 / 超时 / 网络错误——不要降级，直接抛出去让调用方放弃这次压缩
+            throw new CompactionException("摘要调用失败：" + e.getMessage(), e);
         }
 
         String content = response.content();
         if (content == null || content.isBlank()) {
-            return "（更早的对话已因超出上下文被丢弃，摘要为空）";
+            throw new CompactionException("摘要调用返回空内容");
         }
         return content.strip();
+    }
+
+    /**
+     * 压缩失败。
+     * <p>
+     * 单独一个异常类型，是为了让调用方能区分"压缩失败"和"其他异常"——
+     * 前者应该保持原历史、下轮再试；后者该往上抛。
+     */
+    public static final class CompactionException extends RuntimeException {
+
+        public CompactionException(String message) {
+            super(message);
+        }
+
+        public CompactionException(String message, Throwable cause) {
+            super(message, cause);
+        }
     }
 
     /**

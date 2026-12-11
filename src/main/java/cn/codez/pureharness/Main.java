@@ -127,5 +127,11 @@ public final class Main {
             System.out.println();
             System.out.println("  ⚠ 上下文压缩：" + before + " 条 → " + after + " 条");
         }
+
+        @Override
+        public void onCompactFailed(String reason) {
+            System.out.println();
+            System.out.println("  ⚠ 压缩失败，历史保持原样，下轮再试：" + reason);
+        }
     };
 }
