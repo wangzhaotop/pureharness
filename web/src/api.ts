@@ -2,6 +2,7 @@ import type {
   AgentEventPayload,
   ApprovalMode,
   Config,
+  McpStatus,
   SessionDetail,
   SessionSummary,
 } from "./types";
@@ -30,6 +31,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   config: () => request<Config>("/api/config"),
+  mcp: () => request<McpStatus>("/api/mcp"),
   sessions: () => request<SessionSummary[]>("/api/sessions"),
   session: (id: string) => request<SessionDetail>(`/api/sessions/${encodeURIComponent(id)}`),
   createSession: () => request<SessionDetail>("/api/sessions", { method: "POST", body: "{}" }),

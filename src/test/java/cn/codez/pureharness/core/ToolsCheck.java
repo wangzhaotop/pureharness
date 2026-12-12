@@ -1,5 +1,6 @@
 package cn.codez.pureharness.core;
 
+import cn.codez.pureharness.core.tools.FsEditTool;
 import cn.codez.pureharness.core.tools.FsGlobTool;
 import cn.codez.pureharness.core.tools.FsGrepTool;
 import cn.codez.pureharness.core.tools.FsReadTool;
@@ -124,6 +125,58 @@ public final class ToolsCheck {
         } catch (IllegalArgumentException e) {
             check("写出工作区被拒", true);
         }
+
+        // ========== ⑤b fs_edit 精确替换 ==========
+        System.out.println();
+        System.out.println("⑤b fs_edit");
+        FsEditTool edit = new FsEditTool(workspace);
+
+        // 唯一命中 → 正常替换
+        String replaced = edit.execute(Map.of(
+                "path", "README.md",
+                "old_string", "# 假项目",
+                "new_string", "# 假项目（已编辑）"));
+        System.out.println("   " + replaced);
+        check("唯一命中完成替换", Files.readString(temp.resolve("README.md"))
+                .equals("# 假项目（已编辑）\n"));
+        check("报文说明替换处数", replaced.contains("已替换 1 处"));
+
+        // 0 次命中 → 拒绝，且一字不改
+        try {
+            edit.execute(Map.of("path", "README.md",
+                    "old_string", "根本没有这句", "new_string", "x"));
+            check("0 次命中应该报错", false);
+        } catch (IllegalArgumentException e) {
+            check("0 次命中被拒且提示原因", e.getMessage().contains("未命中"));
+            check("0 次命中没改文件", Files.readString(temp.resolve("README.md"))
+                    .contains("假项目"));
+        }
+
+        // 多次命中 + 不 replace_all → 拒绝，不改
+        Files.writeString(temp.resolve("two.txt"), "ab ab ab");
+        try {
+            edit.execute(Map.of("path", "two.txt", "old_string", "ab", "new_string", "X"));
+            check("多次命中不 replace_all 应该报错", false);
+        } catch (IllegalArgumentException e) {
+            check("多次命中被拒并报出次数", e.getMessage().contains("命中 3 次"));
+            check("多次命中没改文件", Files.readString(temp.resolve("two.txt"))
+                    .equals("ab ab ab"));
+        }
+
+        // replace_all=true → 全部替换
+        String all = edit.execute(Map.of("path", "two.txt",
+                "old_string", "ab", "new_string", "X", "replace_all", true));
+        System.out.println("   " + all);
+        check("replace_all 全替换", Files.readString(temp.resolve("two.txt"))
+                .equals("X X X"));
+        check("报文报替换 3 处", all.contains("已替换 3 处"));
+
+        // new_string 里带 $ 和 \ 不能被当成转义
+        Files.writeString(temp.resolve("dollar.txt"), "price: 5");
+        edit.execute(Map.of("path", "dollar.txt",
+                "old_string", "price: 5", "new_string", "price: $5\\n"));
+        check("$ 和反斜杠按字面写入", Files.readString(temp.resolve("dollar.txt"))
+                .equals("price: $5\\n"));
 
         // ========== ⑥ run_command 白名单 ==========
         System.out.println();

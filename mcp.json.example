@@ -1,0 +1,60 @@
+{
+  "mcpServers": {
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/Users/you/Documents"],
+      "env": {},
+      "risk": "medium",
+      "enabled": false
+    },
+    "everything": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-everything"],
+      "risk": "low",
+      "sampling": true,
+      "enabled": false
+    },
+    "big-server-lazy": {
+      "command": "npx",
+      "args": ["-y", "some-mcp-server-with-many-tools"],
+      "risk": "medium",
+      "toolLoading": "lazy",
+      "enabled": false
+    },
+    "remote": {
+      "url": "https://example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer ${MCP_TOKEN}"
+      },
+      "risk": "medium",
+      "enabled": false
+    },
+    "remote-oauth": {
+      "url": "https://mcp.example.com/mcp",
+      "risk": "medium",
+      "oauth": {
+        "grant": "client_credentials",
+        "tokenUrl": "https://auth.example.com/oauth/token",
+        "clientId": "pureharness",
+        "clientSecret": "${MCP_CLIENT_SECRET}",
+        "scopes": ["mcp.read", "mcp.write"],
+        "cacheTokens": true
+      },
+      "enabled": false
+    },
+    "remote-oauth-browser": {
+      "url": "https://mcp.example.com/mcp",
+      "risk": "medium",
+      "oauth": {
+        "grant": "authorization_code",
+        "authorizationUrl": "https://auth.example.com/oauth/authorize",
+        "tokenUrl": "https://auth.example.com/oauth/token",
+        "clientId": "pureharness",
+        "scopes": ["mcp.read"],
+        "redirectUri": "http://127.0.0.1:8765/callback",
+        "cacheTokens": true
+      },
+      "enabled": false
+    }
+  }
+}

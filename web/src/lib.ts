@@ -120,6 +120,10 @@ export function toolIconName(name: string): string {
       return "file-code-2";
     case "fs_write":
       return "file-plus-2";
+    case "fs_edit":
+      return "file-pen-line";
+    case "web_fetch":
+      return "globe";
     case "run_command":
       return "terminal";
     case "calculator":

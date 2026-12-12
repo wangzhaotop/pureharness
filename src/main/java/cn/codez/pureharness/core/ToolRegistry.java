@@ -53,6 +53,14 @@ public final class ToolRegistry {
         return this;
     }
 
+    /** 摘掉一个工具。MCP 的 tools/list_changed 刷新时用得上。 */
+    public ToolRegistry remove(String name) {
+        tools.remove(name);
+        cachedSchemas = null;
+        alwaysAllowed.remove(name);
+        return this;
+    }
+
     /** 挂上审批器。之后按档位和风险等级决定要不要问。 */
     public ToolRegistry approver(Approver approver) {
         this.approver = approver;

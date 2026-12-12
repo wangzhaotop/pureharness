@@ -10,6 +10,8 @@ import cn.codez.pureharness.llm.Message;
 import cn.codez.pureharness.llm.ModelConfig;
 import cn.codez.pureharness.llm.ToolCall;
 import cn.codez.pureharness.llm.Usage;
+import cn.codez.pureharness.mcp.McpManager;
+import cn.codez.pureharness.mcp.ModelSamplingHandler;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -51,7 +53,7 @@ public final class WebServer {
 
     private static final List<String> TOOL_NAMES = List.of(
             "get_time", "calculator", "fs_read", "fs_glob", "fs_grep",
-            "fs_write", "run_command", "subagent"
+            "fs_write", "fs_edit", "web_fetch", "run_command", "subagent"
     );
 
     private final HttpServer server;
@@ -59,6 +61,7 @@ public final class WebServer {
     private final SessionStore store;
     private final Workspace workspace;
     private final WebApprover approver = new WebApprover();
+    private final McpManager mcp;
 
     private final Map<String, SessionRuntime> runtimes = new ConcurrentHashMap<>();
     private final Map<String, RunContext> runs = new ConcurrentHashMap<>();
@@ -69,6 +72,8 @@ public final class WebServer {
         this.model = model;
         this.store = store;
         this.workspace = workspace;
+        this.mcp = McpManager.load(workspace.root().resolve("mcp.json"),
+                new ModelSamplingHandler(model));
         this.server = HttpServer.create(new InetSocketAddress(port), 0);
         this.server.setExecutor(Executors.newCachedThreadPool(runnable -> {
             Thread thread = new Thread(runnable, "pureharness-web");
@@ -84,6 +89,7 @@ public final class WebServer {
     }
 
     public void stop() {
+        mcp.close();
         server.stop(0);
     }
 
@@ -99,6 +105,10 @@ public final class WebServer {
         try {
             if ("/api/config".equals(path) && "GET".equals(method)) {
                 sendJson(exchange, 200, config());
+                return;
+            }
+            if ("/api/mcp".equals(path) && "GET".equals(method)) {
+                sendJson(exchange, 200, mcp.status());
                 return;
             }
             if ("/api/mode".equals(path) && "POST".equals(method)) {
@@ -237,7 +247,8 @@ public final class WebServer {
     private SessionRuntime runtimeFor(String sessionId) {
         return runtimes.computeIfAbsent(sessionId, id -> {
             Session session = store.load(id);
-            return new SessionRuntime(session, new CancellableChatModel(model), workspace, store, approver, mode);
+            return new SessionRuntime(session, new CancellableChatModel(model), workspace, store,
+                    approver, mode, mcp);
         });
     }
 
@@ -256,7 +267,9 @@ public final class WebServer {
         });
         out.put("compactThreshold", ModelConfig.compactThreshold());
         out.put("compactKeepRecent", ModelConfig.compactKeepRecent());
-        out.put("tools", TOOL_NAMES);
+        List<String> tools = new ArrayList<>(TOOL_NAMES);
+        tools.addAll(mcp.toolNames());
+        out.put("tools", tools);
         return out;
     }
 

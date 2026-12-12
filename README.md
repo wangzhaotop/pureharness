@@ -7,11 +7,12 @@
 **不引用任何 LLM 官方 SDK**，从 `java.net.http.HttpClient` 开始写，把"一次对话"拆到字节级别看清。
 
 ```
-44 个类 · 5341 行主代码 · 2438 行自检 · 零 LLM 依赖
+59 个类 · 8784 行主代码 · 3572 行自检 · 零 LLM 依赖
 ```
 
-8 个工具：查时间、四则运算、读文件、找文件、搜内容、写文件、跑只读命令，以及**派子代理调研**。
-写文件和跑命令要你点头、会话落盘、超阈值自动压缩上下文、报文全程可见。
+10 个内置工具：查时间、四则运算、读文件、找文件、搜内容、写文件、精确替换、抓网页、跑只读命令，以及**派子代理调研**。
+另外支持 **MCP**：工作区放一个 `mcp.json`，就能把外部系统的工具/资源/提示词接进来（stdio + Streamable HTTP）。
+写文件、跑命令、抓网页要你点头、会话落盘、超阈值自动压缩上下文、报文全程可见。
 
 ---
 
@@ -69,7 +70,7 @@ pureharness/
 │   ├── web/                     ← Web 适配层（HttpServer + SSE + 审批回传）
 │   │   ├── WebMain.java         入口：mvn -Pweb
 │   │   └── WebServer.java       路由 / SSE / 静态资源
-│   └── core/                    ← Agent 骨架
+│   ├── core/                    ← Agent 骨架
 │       ├── AgentLoop.java       ★ 那个循环
 │       ├── Tool.java            工具接口
 │       ├── ToolRegistry.java    注册表 + 执行
@@ -91,12 +92,24 @@ pureharness/
 │           ├── FsGlobTool.java       按模式找文件
 │           ├── FsGrepTool.java       正则搜内容
 │           ├── FsWriteTool.java      写文件
+│           ├── FsEditTool.java       精确替换（唯一匹配才动手）
+│           ├── WebFetchTool.java     抓网页转正文（防 SSRF，限大小）
 │           ├── RunCommandTool.java   跑只读命令（白名单 + 不走 shell）
 │           └── SubAgentTool.java     派子代理（独立上下文，只读，不可递归）
-├── src/test/java/               13 个自检，全部零依赖、不联网
+│   └── mcp/                     ← MCP：把外部系统接进来
+│       ├── McpClient.java        JSON-RPC 2.0 + 握手 + 超时 + 分页
+│       ├── StdioTransport.java   本地子进程（stdout 走协议，stderr 抽干）
+│       ├── HttpTransport.java    Streamable HTTP（POST / SSE / Session）
+│       ├── OAuthTokenProvider.java OAuth：client_credentials / PKCE / refresh
+│       ├── McpTool.java          MCP 工具 → 普通 Tool
+│       ├── McpMetaTool.java      resources / prompts / lazy 元工具
+│       ├── ModelSamplingHandler.java sampling：server 反向调模型
+│       └── McpManager.java       配置、连接、注册、刷新、状态
+├── src/test/java/               15 个自检，全部零依赖、不联网
 ├── web/                         Vite + React 19 前端工作台
-├── docs/                        六篇教程 + Web UI 设计
-└── .github/workflows/ci.yml     push 自动跑完 13 个自检
+├── docs/                        七篇教程 + Web UI 设计
+├── mcp.json.example             MCP 配置模板
+└── .github/workflows/ci.yml     push 自动跑完 15 个自检
 ```
 
 ---
@@ -174,8 +187,42 @@ mvn -q -Pweb compile exec:java
 本次运行   2879  （输入 2794 / 输出 85）
 ```
 
-**差的那 2500 多 token 全是工具定义。** 7 个工具的 schema 每轮都随请求发一遍，
+**差的那 2500 多 token 全是工具定义。** 10 个工具的 schema 每轮都随请求发一遍，
 这才是 prompt 的大头。所以"精简工具描述"比"压缩历史"见效更快。
+
+---
+
+## MCP 接入
+
+工作区放一个 `mcp.json`（模板见 `mcp.json.example`），启动时会自动连接：
+
+```json
+{
+  "mcpServers": {
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/Users/you/Documents"],
+      "risk": "medium"
+    },
+    "remote": {
+      "url": "https://example.com/mcp",
+      "headers": {"Authorization": "Bearer ${MCP_TOKEN}"}
+    }
+  }
+}
+```
+
+- 有 `command` 走 **stdio**（本地子进程），有 `url` 走 **Streamable HTTP**
+- MCP 工具自动桥接成 `mcp__<server>__<tool>`，和本地工具一样进 `ToolRegistry`
+- Resources / Prompts 会额外暴露成 `list_resources` / `read_resource` / `list_prompts` / `get_prompt` 元工具
+- **OAuth**：支持 `client_credentials`、`authorization_code + PKCE`、`refresh_token`，401 自动重试；token 缓存在 `~/.pureharness/mcp-oauth.json`（600）
+- **sampling**：`"sampling": true` 时 server 可以反向请求模型；默认关闭
+- **lazy 工具加载**：`"toolLoading": "lazy"` 只暴露 `list_tools / describe_tool / call_tool`，适合工具很多的大 server
+- **子代理**：`extraTools(mcp::tools)` 把 MCP 工具注入子代理；只读模式不注入
+- `risk` 默认 `medium`，确认模式下会走审批；`enabled: false` 可临时禁用
+- `/mcp` 看 CLI 状态，Web 右侧信号面板底部看服务器 / 工具数量
+
+详细协议与实现见 [08 · MCP 接入](docs/08-mcp.md)。
 
 ---
 
@@ -191,6 +238,7 @@ mvn -q -Pweb compile exec:java
 | `/sessions` | 列出所有会话 |
 | `/use <id>` | 切换到指定会话 |
 | `/mode` | 查看或切换审批档位（confirm / auto / full） |
+| `/mcp` | 查看 MCP server / 工具状态 |
 | `/trace on\|off` | 开关报文观察 |
 | `/help` | 列出命令 |
 | `exit` / `quit` | 退出 |
@@ -303,6 +351,8 @@ java -cp "$CP" cn.codez.pureharness.llm.MockRetryCheck      # Mock / 重试 / �
 java -cp "$CP" cn.codez.pureharness.core.AgentLoopCheck     # 循环 / 并行工具 / 死循环保护
 java -cp "$CP" cn.codez.pureharness.core.ToolSchemaCheck    # 工具定义字节稳定性
 java -cp "$CP" cn.codez.pureharness.core.ToolsCheck         # 沙箱越界 / 命令白名单 / shell 注入
+java -cp "$CP" cn.codez.pureharness.core.WebFetchCheck      # HTML 转正文 / 重定向 / 截断 / SSRF
+java -cp "$CP" cn.codez.pureharness.mcp.McpCheck            # MCP：stdio / HTTP / 资源 / 通知
 java -cp "$CP" cn.codez.pureharness.core.CompactorCheck     # token 估算 / 安全切点 / 防抖 / 截断兜底
 java -cp "$CP" cn.codez.pureharness.core.SessionCheck       # 会话落盘往返 / 排序 / 连续失败截断
 java -cp "$CP" cn.codez.pureharness.core.SubAgentCheck      # 上下文隔离 / 写权限 / 不可递归
@@ -310,13 +360,13 @@ java -cp "$CP" cn.codez.pureharness.core.ApprovalCheck      # 审批 / 拒绝 / 
 java -cp "$CP" cn.codez.pureharness.web.WebCheck           # Web：配置 / 会话 / SSE / 审批回传
 ```
 
-13 个自检，150+ 条断言。CI 里每次 push 都会跑一遍。
+15 个自检，280+ 条断言。CI 里每次 push 都会跑一遍。
 
 ---
 
 ## 教程
 
-`docs/` 下有六篇，从"一条消息长什么样"一路讲到"那个循环"：
+`docs/` 下有七篇，从"一条消息长什么样"一路讲到"那个循环"和 MCP：
 
 | 篇 | 讲什么 |
 |---|---|
@@ -327,6 +377,7 @@ java -cp "$CP" cn.codez.pureharness.web.WebCheck           # Web：配置 / 会�
 | [05 工具](docs/05-tools.md) | 沙箱、白名单、为什么白名单挡不住 shell 注入 |
 | [06 循环](docs/06-loop.md) | 那四步、压缩、以及压缩失败时该怎么办 |
 | [07 Web UI](docs/07-web-ui-design.md) | 「黑曜石仪表台」视觉规范：布局、组件状态、动效与最小实现顺序 |
+| [08 MCP](docs/08-mcp.md) | JSON-RPC、stdio / HTTP、工具桥接、资源与提示词、安全边界 |
 
 ---
 

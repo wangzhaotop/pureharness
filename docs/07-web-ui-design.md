@@ -146,7 +146,8 @@
 | **等待审批** | 卡片本身让位给 `ApprovalGate`；节点保持黄铜呼吸。 |
 
 - 工具名 11.5px mono，参数 11px mono `text-faint`，过长省略号截断，但 title 提供完整参数。
-- 工具图标按语义：`fs_glob` 文件夹搜索、`fs_grep` 搜索、`fs_read` 文件代码、`fs_write` 文件加号、`run_command` 终端、`calculator` 计算器。
+- 信号面板底部有 MCP 服务器区：显示每个 server 的传输方式、OAuth / sampling / lazy 标记、连接状态、工具数 / 资源数 / 提示词数，以及前几个工具名。
+- 工具图标按语义：`fs_glob` 文件夹搜索、`fs_grep` 搜索、`fs_read` 文件代码、`fs_write` 文件加号、`fs_edit` 文件编辑笔、`web_fetch` 地球、`run_command` 终端、`calculator` 计算器。
 - 多个工具按调用顺序纵向排列；并行调用也按 `tool_call.id` 顺序展示，不合并成「3 个工具」抽象块。
 
 ### 4.6 审批闸门 `ApprovalGate`

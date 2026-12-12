@@ -2,8 +2,10 @@ import {
   Calculator,
   Clock,
   FileCode2,
+  FilePenLine,
   FilePlus2,
   FolderSearch,
+  Globe,
   Orbit,
   Search,
   Terminal,
@@ -20,6 +22,10 @@ export function ToolIcon({ name, size = 14 }: { name: string; size?: number }) {
       return <FileCode2 size={size} />;
     case "fs_write":
       return <FilePlus2 size={size} />;
+    case "fs_edit":
+      return <FilePenLine size={size} />;
+    case "web_fetch":
+      return <Globe size={size} />;
     case "run_command":
       return <Terminal size={size} />;
     case "calculator":

@@ -50,6 +50,15 @@ public final class Schema {
         return add(name, "boolean", description, isRequired);
     }
 
+    /** 原样塞一个 JSON Schema 片段，用于 object/array 这类复杂参数。 */
+    public Schema raw(String name, Map<String, Object> schema, boolean isRequired) {
+        properties.put(name, schema);
+        if (isRequired) {
+            required.add(name);
+        }
+        return this;
+    }
+
     private Schema add(String name, String type, String description, boolean isRequired) {
         Map<String, Object> property = new LinkedHashMap<>();
         property.put("type", type);

@@ -104,14 +104,25 @@ public final class SubAgentCheck {
     }
 
     /** ② 默认能写，只读模式下不能写。 */
-    private static void testWritePermission(Workspace workspace) {
+    private static void testWritePermission(Workspace workspace) throws Exception {
         System.out.println();
         System.out.println("② 写权限：默认能写，只读模式下不能");
+
+        String withEdit = subToolResult(workspace, "fs_edit",
+                "{\"path\":\"a.txt\",\"old_string\":\"hello\",\"new_string\":\"hi\"}", false);
+        System.out.println("   默认模式 fs_edit：" + firstLine(withEdit));
+        // 注意要同时验"非空"——空字符串也能通过 contains 的反向断言，那是假通过
+        check("默认模式有 fs_edit", !withEdit.isBlank() && !withEdit.contains("不存在名为 fs_edit"));
+        check("fs_edit 真的改了文件", Files.readString(workspace.root().resolve("a.txt")).startsWith("hi"));
+
+        String noEdit = subToolResult(workspace, "fs_edit",
+                "{\"path\":\"a.txt\",\"old_string\":\"hi\",\"new_string\":\"x\"}", true);
+        System.out.println("   只读模式 fs_edit：" + firstLine(noEdit));
+        check("只读模式没有 fs_edit", noEdit.contains("不存在名为 fs_edit"));
 
         String withWrite = subToolResult(workspace, "fs_write",
                 "{\"path\":\"a.txt\",\"content\":\"改掉\"}", false);
         System.out.println("   默认模式：" + firstLine(withWrite));
-        // 注意要同时验"非空"——空字符串也能通过 contains 的反向断言，那是假通过
         check("默认模式有 fs_write", !withWrite.isBlank() && !withWrite.contains("不存在名为 fs_write"));
 
         String noWrite = subToolResult(workspace, "fs_write",

@@ -1,6 +1,6 @@
 # pureharness 教程：从一条消息到一个 Agent
 
-这套文档配套 `src/main/java/cn/codez/pureharness` 的代码，六篇，顺序就是你自己动手写的顺序。每一篇都对应仓库里的一个自检类——读完就能跑，跑完就知道自己写对没写对。
+这套文档配套 `src/main/java/cn/codez/pureharness` 的代码，七篇，顺序就是你自己动手写的顺序。每一篇都对应仓库里的一个自检类——读完就能跑，跑完就知道自己写对没写对。
 
 前提：JDK 17、Maven。全部自检零依赖、不联网、不花钱。
 
@@ -12,6 +12,7 @@
 | 4 | [04 · SSE 流式](04-stream.md) | `data:` / 空行 / `[DONE]` 的格式，为什么迭代器要预读一条，`tool_calls` 分片怎么按 index 拼回来 |
 | 5 | [05 · 让模型操作真实世界](05-tools.md) | `Tool` 四件套、Schema 构造器、工具失败为什么不能抛异常、沙箱与两道命令闸门 |
 | 6 | [06 · 那个循环](06-loop.md) | `AgentLoop` 四步逐行讲，以及上下文压缩的五个必须踩对的点 |
+| 7 | [08 · MCP 接入](08-mcp.md) | JSON-RPC、stdio / Streamable HTTP、工具桥接、资源与提示词 |
 
 另附：[07 · Web UI 视觉设计](07-web-ui-design.md) —— 面向 Web 适配层的「黑曜石仪表台」设计规范，含组件结构、状态、动效与最小实现顺序。
 
@@ -46,11 +47,13 @@ java -cp "$CP" cn.codez.pureharness.core.AgentLoopCheck     # 第 6 篇：循环
 java -cp "$CP" cn.codez.pureharness.core.CompactorCheck     # 第 6 篇：token 估算 / 安全切点 / 防抖
 ```
 
-另外两个不在六篇主线里，但值得跑：
+另外四个不在七篇主线里，但值得跑：
 
 ```bash
 java -cp "$CP" cn.codez.pureharness.llm.MockRetryCheck      # Mock 剧本 / 重试 / 配置优先级
 java -cp "$CP" cn.codez.pureharness.core.ToolSchemaCheck    # 工具定义的字节稳定性（prompt cache 前提）
+java -cp "$CP" cn.codez.pureharness.core.WebFetchCheck      # HTML 转正文 / 重定向 / 截断 / SSRF
+java -cp "$CP" cn.codez.pureharness.mcp.McpCheck            # MCP：stdio / HTTP / 资源 / 通知
 ```
 
 ## 想看真报文
@@ -77,4 +80,4 @@ mvn -q compile exec:java -Dexec.args="--trace" 2>wire.log
 
 ## 和根目录 README 的分工
 
-根目录的 `README.md` 讲**为什么**这么设计、有哪些关键决定，是速查表。这六篇讲**怎么一步步写出来**、每个坑不填会出什么症状，是教程。有重叠的地方（比如压缩、沙箱），README 给结论，这里给推导过程。
+根目录的 `README.md` 讲**为什么**这么设计、有哪些关键决定，是速查表。这七篇讲**怎么一步步写出来**、每个坑不填会出什么症状，是教程。有重叠的地方（比如压缩、沙箱），README 给结论，这里给推导过程。

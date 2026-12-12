@@ -4,6 +4,7 @@ import type {
   AssistantTurn,
   ChatItem,
   Config,
+  McpStatus,
   PendingApproval,
   SessionSummary,
   Theme,
@@ -35,6 +36,7 @@ function nextId(prefix: string): string {
 export default function App() {
   const [theme, setTheme] = useState<Theme>(readTheme);
   const [config, setConfig] = useState<Config | null>(null);
+  const [mcpStatus, setMcpStatus] = useState<McpStatus | null>(null);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [items, setItems] = useState<ChatItem[]>([]);
@@ -84,6 +86,27 @@ export default function App() {
     const timer = window.setInterval(() => setNow(Date.now()), 200);
     return () => window.clearInterval(timer);
   }, [running, pendingApproval]);
+
+  // MCP 状态面板：启动拉一次，之后每 15 秒刷新，服务器挂了能看见
+  useEffect(() => {
+    let alive = true;
+    const load = () => {
+      api
+        .mcp()
+        .then((next) => {
+          if (alive) setMcpStatus(next);
+        })
+        .catch(() => {
+          // MCP 没配置或接口不可用，不影响主界面
+        });
+    };
+    load();
+    const timer = window.setInterval(load, 15000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, []);
 
   useEffect(() => {
     void (async () => {
@@ -460,6 +483,7 @@ export default function App() {
           sessionId={activeId}
           activeTurn={liveTurn}
           now={now}
+          mcp={mcpStatus}
         />
       ) : null}
     </div>

@@ -12,6 +12,7 @@ import cn.codez.pureharness.core.Tool;
 import cn.codez.pureharness.core.ToolRegistry;
 import cn.codez.pureharness.core.Workspace;
 import cn.codez.pureharness.core.tools.CalculatorTool;
+import cn.codez.pureharness.core.tools.FsEditTool;
 import cn.codez.pureharness.core.tools.FsGlobTool;
 import cn.codez.pureharness.core.tools.FsGrepTool;
 import cn.codez.pureharness.core.tools.FsReadTool;
@@ -19,13 +20,17 @@ import cn.codez.pureharness.core.tools.FsWriteTool;
 import cn.codez.pureharness.core.tools.GetTimeTool;
 import cn.codez.pureharness.core.tools.RunCommandTool;
 import cn.codez.pureharness.core.tools.SubAgentTool;
+import cn.codez.pureharness.core.tools.WebFetchTool;
 import cn.codez.pureharness.llm.ChatModel;
 import cn.codez.pureharness.llm.LlmException;
 import cn.codez.pureharness.llm.Message;
 import cn.codez.pureharness.llm.ModelConfig;
 import cn.codez.pureharness.llm.ToolCall;
 import cn.codez.pureharness.llm.Trace;
+import cn.codez.pureharness.mcp.McpManager;
+import cn.codez.pureharness.mcp.ModelSamplingHandler;
 
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -82,6 +87,11 @@ public final class Main {
         Scanner scanner = new Scanner(System.in);
         Approver approver = new CliApprover(scanner);
 
+        // MCP：工作区的 mcp.json 存在就连；一个 server 失败不影响其它工具。
+        // 传 ModelSamplingHandler 让 server 能反向请求模型（仍需 server 配置 sampling: true）。
+        McpManager mcp = McpManager.load(workspace.root().resolve("mcp.json"),
+                new ModelSamplingHandler(model));
+
         ToolRegistry tools = new ToolRegistry()
                 .approver(approver)
                 .register(new GetTimeTool())
@@ -90,9 +100,16 @@ public final class Main {
                 .register(new FsGlobTool(workspace))
                 .register(new FsGrepTool(workspace))
                 .register(new FsWriteTool(workspace))
+                .register(new FsEditTool(workspace))
+                .register(new WebFetchTool())
                 .register(new RunCommandTool(workspace))
                 // 子代理：独立上下文干活，只把结论带回来。它写文件同样要过审批
-                .register(new SubAgentTool(model, workspace, 6, SUB_PRINTER).approver(approver));
+                .register(new SubAgentTool(model, workspace, 6, SUB_PRINTER)
+                        .approver(approver)
+                        .extraTools(mcp::tools));
+
+        mcp.attach(tools);
+        Runtime.getRuntime().addShutdownHook(new Thread(mcp::close, "pureharness-mcp-shutdown"));
 
         Compactor compactor = new Compactor(model,
                 ModelConfig.compactThreshold(), ModelConfig.compactKeepRecent());
@@ -112,9 +129,9 @@ public final class Main {
         ensureSystem(session);
         bind(agent, session);
 
-        printBanner(workspace, tools, session, resumed);
+        printBanner(workspace, tools, session, resumed, mcp);
 
-        new Shell(store, agent, compactor, tools, session, scanner).run();
+        new Shell(store, agent, compactor, tools, mcp, session, scanner).run();
     }
 
     /**
@@ -144,11 +161,14 @@ public final class Main {
     }
 
     private static void printBanner(Workspace workspace, ToolRegistry tools,
-                                    Session session, boolean resumed) {
+                                    Session session, boolean resumed, McpManager mcp) {
         System.out.println("pureharness —— 手搓的 Agent Harness");
         System.out.println("模型：" + ModelConfig.describe());
         System.out.println("工作区：" + workspace.root());
         System.out.println("工具：" + tools.all().stream().map(Tool::name).collect(Collectors.joining(", ")));
+        System.out.println("MCP：" + (mcp.configured()
+                ? mcp.configPath() + "（/mcp 查看状态）"
+                : "未配置（工作区放一个 mcp.json 即可）"));
         System.out.println("会话：" + session.id()
                 + (resumed ? "（恢复 " + session.history().size() + " 条历史）" : "（新建）"));
         System.out.println("审批：" + tools.mode().label() + "（/mode 切换）");
@@ -266,15 +286,17 @@ public final class Main {
         private final AgentLoop agent;
         private final Compactor compactor;
         private final ToolRegistry tools;
+        private final McpManager mcp;
         private final Scanner scanner;
         private Session session;
 
         Shell(SessionStore store, AgentLoop agent, Compactor compactor, ToolRegistry tools,
-              Session session, Scanner scanner) {
+              McpManager mcp, Session session, Scanner scanner) {
             this.store = store;
             this.agent = agent;
             this.compactor = compactor;
             this.tools = tools;
+            this.mcp = mcp;
             this.session = session;
             this.scanner = scanner;
         }
@@ -323,6 +345,7 @@ public final class Main {
                 case "/sessions" -> sessions();
                 case "/use" -> use(parts);
                 case "/mode" -> mode(parts);
+                case "/mcp" -> mcp();
                 case "/trace" -> trace(parts);
                 default -> System.out.println("  不认识的命令：" + parts[0] + "。输入 /help 看看有哪些");
             }
@@ -417,6 +440,34 @@ public final class Main {
             System.out.println("  报文观察已" + (on ? "开启（原始 JSON 打到 stderr）" : "关闭"));
         }
 
+        /** /mcp —— 查看 MCP server 与工具状态。 */
+        @SuppressWarnings("unchecked")
+        private void mcp() {
+            System.out.println("  MCP 配置：" + mcp.configPath()
+                    + (mcp.configured() ? "" : "（文件不存在）"));
+            List<Map<String, Object>> servers =
+                    (List<Map<String, Object>>) mcp.status().get("servers");
+            if (servers.isEmpty()) {
+                System.out.println("  没有配置 MCP server。工作区放一个 mcp.json，在 mcpServers 下加一项即可。");
+                return;
+            }
+            for (Map<String, Object> server : servers) {
+                boolean connected = Boolean.TRUE.equals(server.get("connected"));
+                System.out.println("  " + (connected ? "●" : "○") + " "
+                        + server.get("name") + " [" + server.get("transport") + "]"
+                        + (connected
+                        ? "  tools=" + ((List<?>) server.get("tools")).size()
+                        + " resources=" + server.get("resources")
+                        + " prompts=" + server.get("prompts")
+                        : "  " + server.get("error")));
+                if (connected) {
+                    for (Object tool : (List<?>) server.get("tools")) {
+                        System.out.println("      - " + tool);
+                    }
+                }
+            }
+        }
+
         private void help() {
             System.out.println("  命令：");
             System.out.println("    /new            新建会话并切换（当前会话会先保存）");
@@ -425,6 +476,7 @@ public final class Main {
             System.out.println("    /sessions       列出所有会话（id + 条数 + 修改时间）");
             System.out.println("    /use <id>       切换到指定会话");
             System.out.println("    /mode [档位]    查看或切换审批档位");
+            System.out.println("    /mcp            查看 MCP server / 工具状态");
             System.out.println("    /trace on|off   开关报文观察（原始 JSON 打到 stderr）");
             System.out.println("    /help           显示这份帮助");
             System.out.println("    exit / quit     退出");

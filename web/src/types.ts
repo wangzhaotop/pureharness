@@ -2,6 +2,26 @@ export type Theme = "light" | "dark";
 
 export type ApprovalMode = "confirm" | "auto" | "full";
 
+export interface McpServerStatus {
+  name: string;
+  transport: string;
+  toolLoading?: string;
+  sampling?: boolean;
+  oauth?: boolean;
+  connected: boolean;
+  error?: string;
+  tools: string[];
+  resources: number;
+  prompts: number;
+}
+
+export interface McpStatus {
+  configured: boolean;
+  configPath: string;
+  notificationCount: number;
+  servers: McpServerStatus[];
+}
+
 export interface Config {
   model: string;
   modelDescription: string;

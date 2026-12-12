@@ -10,6 +10,7 @@ import cn.codez.pureharness.core.TokenEstimator;
 import cn.codez.pureharness.core.ToolRegistry;
 import cn.codez.pureharness.core.Workspace;
 import cn.codez.pureharness.core.tools.CalculatorTool;
+import cn.codez.pureharness.core.tools.FsEditTool;
 import cn.codez.pureharness.core.tools.FsGlobTool;
 import cn.codez.pureharness.core.tools.FsGrepTool;
 import cn.codez.pureharness.core.tools.FsReadTool;
@@ -17,9 +18,11 @@ import cn.codez.pureharness.core.tools.FsWriteTool;
 import cn.codez.pureharness.core.tools.GetTimeTool;
 import cn.codez.pureharness.core.tools.RunCommandTool;
 import cn.codez.pureharness.core.tools.SubAgentTool;
+import cn.codez.pureharness.core.tools.WebFetchTool;
 import cn.codez.pureharness.llm.ChatModel;
 import cn.codez.pureharness.llm.Message;
 import cn.codez.pureharness.llm.ToolCall;
+import cn.codez.pureharness.mcp.McpManager;
 
 import java.util.List;
 import java.util.Map;
@@ -41,7 +44,7 @@ final class SessionRuntime {
     private final SessionStore store;
 
     SessionRuntime(Session session, ChatModel model, Workspace workspace, SessionStore store,
-                   WebApprover approver, ApprovalMode mode) {
+                   WebApprover approver, ApprovalMode mode, McpManager mcp) {
         this.session = session;
         this.store = store;
         ensureSystem();
@@ -55,8 +58,15 @@ final class SessionRuntime {
                 .register(new FsGlobTool(workspace))
                 .register(new FsGrepTool(workspace))
                 .register(new FsWriteTool(workspace))
+                .register(new FsEditTool(workspace))
+                .register(new WebFetchTool())
                 .register(new RunCommandTool(workspace))
-                .register(new SubAgentTool(model, workspace, 6, LoopListener.NOOP).approver(approver));
+                .register(new SubAgentTool(model, workspace, 6, LoopListener.NOOP)
+                        .approver(approver)
+                        .extraTools(mcp::tools));
+
+        // MCP 工具按会话投影进来；tools/list_changed 时 McpManager 会刷新所有挂过的注册表
+        mcp.attach(this.tools);
 
         this.agent = new AgentLoop(model, tools, 10,
                 delta -> emit("message.delta", Map.of("text", delta)),

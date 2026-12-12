@@ -49,6 +49,7 @@ public final class WebCheck {
         server.start();
         try {
             testConfig(server);
+            testMcpStatus(server);
             testCreateAndStream(server);
             testApproval(server, temp);
         } finally {
@@ -72,8 +73,17 @@ public final class WebCheck {
         check(index.statusCode() == 200 && index.body().contains("id=\"root\""), "GET / 返回前端入口");
     }
 
+    private static void testMcpStatus(WebServer server) throws Exception {
+        System.out.println("② MCP 状态接口");
+        HttpResponse<String> response = get(server, "/api/mcp");
+        check(response.statusCode() == 200, "GET /api/mcp 返回 200");
+        JsonNode node = json(response);
+        check(node.path("servers").isArray(), "返回 servers 数组");
+        check(!node.path("configured").asBoolean(), "临时工作区没有 mcp.json");
+    }
+
     private static void testCreateAndStream(WebServer server) throws Exception {
-        System.out.println("② 创建会话 + SSE 流式事件");
+        System.out.println("③ 创建会话 + SSE 流式事件");
         JsonNode session = json(post(server, "/api/sessions", "{}"));
         String sessionId = session.path("id").asText();
         check(!sessionId.isBlank(), "POST /api/sessions 返回 id");
@@ -89,7 +99,7 @@ public final class WebCheck {
     }
 
     private static void testApproval(WebServer server, Path workspace) throws Exception {
-        System.out.println("③ 审批闸门回传");
+        System.out.println("④ 审批闸门回传");
         JsonNode session = json(post(server, "/api/sessions", "{}"));
         String sessionId = session.path("id").asText();
 

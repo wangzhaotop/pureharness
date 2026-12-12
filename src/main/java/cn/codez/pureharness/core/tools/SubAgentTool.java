@@ -13,7 +13,9 @@ import cn.codez.pureharness.core.ToolRegistry;
 import cn.codez.pureharness.core.Workspace;
 import cn.codez.pureharness.llm.ChatModel;
 
+import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 /**
  * 子代理：派一个独立上下文的迷你 agent 去干活，只把结论带回来。
@@ -93,6 +95,15 @@ public final class SubAgentTool implements Tool {
     /** 人工审批器。子代理要写文件时，同样会问你一句。 */
     private Approver approver;
 
+    /**
+     * 额外工具来源（目前用来注入 MCP 工具）。
+     * <p>
+     * 用 Supplier 而不是 List：子代理每次任务都会重建工具集，MCP 的
+     * tools/list_changed 刷新后，下一次任务就能拿到新工具。
+     * 只读模式下不注入——MCP 工具的风险未知，不能绕过只读约束。
+     */
+    private Supplier<List<Tool>> extraTools = List::of;
+
     public SubAgentTool(ChatModel model, Workspace workspace) {
         this(model, workspace, DEFAULT_MAX_ROUNDS, LoopListener.NOOP);
     }
@@ -118,12 +129,17 @@ public final class SubAgentTool implements Tool {
                 .register(new FsReadTool(workspace))
                 .register(new FsGlobTool(workspace))
                 .register(new FsGrepTool(workspace))
+                .register(new WebFetchTool())
                 .register(new RunCommandTool(workspace))
                 .register(new GetTimeTool())
                 .register(new CalculatorTool());
 
         if (!readOnly) {
             registry.register(new FsWriteTool(workspace));
+            registry.register(new FsEditTool(workspace));
+            for (Tool tool : extraTools.get()) {
+                registry.register(tool);
+            }
         }
         return registry;
     }
@@ -131,6 +147,12 @@ public final class SubAgentTool implements Tool {
     /** 只读模式：子代理只能看不能改。 */
     public SubAgentTool readOnly(boolean on) {
         this.readOnly = on;
+        return this;
+    }
+
+    /** 额外工具来源；只在非只读模式下注入。 */
+    public SubAgentTool extraTools(Supplier<List<Tool>> supplier) {
+        this.extraTools = supplier == null ? List::of : supplier;
         return this;
     }
 

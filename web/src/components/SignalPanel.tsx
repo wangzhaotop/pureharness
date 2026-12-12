@@ -1,5 +1,5 @@
 import { Activity } from "lucide-react";
-import type { AssistantTurn } from "../types";
+import type { AssistantTurn, McpStatus } from "../types";
 import { formatClock, formatElapsed, summarizeTool } from "../lib";
 
 interface SignalPanelProps {
@@ -8,6 +8,7 @@ interface SignalPanelProps {
   sessionId: string | null;
   activeTurn: AssistantTurn | null;
   now: number;
+  mcp: McpStatus | null;
 }
 
 function EventRow({
@@ -30,7 +31,7 @@ function EventRow({
   );
 }
 
-export function SignalPanel({ tokenEstimate, threshold, sessionId, activeTurn, now }: SignalPanelProps) {
+export function SignalPanel({ tokenEstimate, threshold, sessionId, activeTurn, now, mcp }: SignalPanelProps) {
   const percent = threshold > 0 ? Math.min(100, Math.round((tokenEstimate / threshold) * 100)) : 0;
   const live = activeTurn?.status === "streaming" || activeTurn?.status === "waiting";
   const waiting = activeTurn?.status === "waiting";
@@ -102,6 +103,7 @@ export function SignalPanel({ tokenEstimate, threshold, sessionId, activeTurn, n
             <span>事件轨</span>
             <span className="mono">{activeTurn ? activeTurn.tools.length + activeTurn.events.length : 0} events</span>
           </div>
+
           {activeTurn ? (
             <>
               {activeTurn.tools.map((tool) => (
@@ -125,6 +127,48 @@ export function SignalPanel({ tokenEstimate, threshold, sessionId, activeTurn, n
               <span>还没有运行记录</span>
               <p>发送第一条任务后，事件会实时出现在这里。</p>
             </div>
+          )}
+        </div>
+
+        <div className="signal-mcp">
+          <div className="signal-events-head">
+            <span>MCP 服务器</span>
+            <span className="mono">{mcp?.servers.length ?? 0} servers</span>
+          </div>
+          {!mcp || !mcp.configured ? (
+            <div className="mcp-empty">
+              未配置 MCP。在工作区放一个 <span className="mono">mcp.json</span>，就能把外部系统接进来。
+            </div>
+          ) : mcp.servers.length === 0 ? (
+            <div className="mcp-empty">mcp.json 里没有启用的 server。</div>
+          ) : (
+            mcp.servers.map((server) => (
+              <div className="mcp-server" key={server.name}>
+                <div className="mcp-server-head">
+                  <span className={`status-dot ${server.connected ? "is-live" : ""}`} />
+                  <span>{server.name}</span>
+                  <span className="mono">
+                    {server.transport}
+                    {server.oauth ? " · oauth" : ""}
+                    {server.sampling ? " · sampling" : ""}
+                    {server.toolLoading === "lazy" ? " · lazy" : ""}
+                  </span>
+                </div>
+                <div className="mcp-server-meta mono">
+                  {server.connected
+                    ? `${server.tools.length} tools · ${server.resources} resources · ${server.prompts} prompts`
+                    : server.error || "未连接"}
+                </div>
+                {server.connected && server.tools.length > 0 ? (
+                  <div className="mcp-tools">
+                    {server.tools.slice(0, 6).map((tool) => (
+                      <span key={tool}>{tool}</span>
+                    ))}
+                    {server.tools.length > 6 ? <span className="more">+{server.tools.length - 6}</span> : null}
+                  </div>
+                ) : null}
+              </div>
+            ))
           )}
         </div>
       </div>

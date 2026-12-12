@@ -293,7 +293,7 @@ check("src 目录还在", Files.exists(temp.resolve("src/main/Alpha.java")));
 
 另外两个保险：`TIMEOUT_SECONDS = 30`（`find /` 或者等 stdin 的命令会永久挂住整个 Agent），`MAX_OUTPUT_CHARS = 8000`（`cat` 一个 10MB 日志，一次就能把上下文撑爆，而且是在你来得及压缩之前）。
 
-## 七个工具
+## 九个工具
 
 | 工具 | 干什么 | 关键限制 |
 |---|---|---|
@@ -303,9 +303,29 @@ check("src 目录还在", Files.exists(temp.resolve("src/main/Alpha.java")));
 | `fs_glob` | 按 glob 找文件 | 最多 200 个结果，跳过 `target/` 和 `.git/` |
 | `fs_grep` | 正则搜内容 | 最多 100 处，跳过 2MB 以上文件 |
 | `fs_write` | 写文件 | 只能在沙箱内，禁止写 `.git` |
+| `fs_edit` | 精确替换一段原文 | 唯一匹配才动手，0 次/多次命中都拒绝 |
+| `web_fetch` | 抓网页并转成正文文本 | 只允许 http/https，默认拒绝内网，2MB / 8000 字符上限 |
 | `run_command` | 跑只读命令 | 白名单 + 不走 shell + 30 秒超时 |
 
+> MCP 工具不在这张表里：它们由 `mcp.json` 动态接入，统一叫 `mcp__<server>__<tool>`，详见 [08 · MCP 接入](08-mcp.md)。
+
 两个设计点值得记：`fs_read` **带行号**（没有行号，模型只能说"在某个方法里"，你没法定位），而且**默认只读 400 行**（5000 行文件全塞进上下文就是几万 token，一次吃掉半个窗口），返回头还会提示"还有 N 行，用 offset=X 继续"。`fs_grep` 的结果格式是 `文件:行号: 内容`——模型想知道 `ChatModel` 在哪定义，grep 一下只花几十 token，不用把 30 个文件全读一遍。
+
+`fs_edit` 则解决另一个问题：**改一个字符，不该让模型把整篇文件重写一遍。** 重写既费 token，又容易顺手改坏别的地方。它只认"唯一匹配"：
+
+- 命中 0 次 → 拒绝，一字不改（说明 old_string 抄错了，或者文件已经变了）
+- 命中多次且没传 `replace_all` → 拒绝，报出命中次数，逼模型多给上下文
+- 命中恰好 1 次，或明确 `replace_all=true` → 才动手
+
+计数用 `split(Pattern.quote(old), -1)`，替换用 `Matcher.quoteReplacement(new)`——前者防 old_string 里的正则元字符把计数搞错，后者防 new_string 里的 `$` 和 `\` 被当成替换语法。**宁可报错，不可乱改。**
+
+`web_fetch` 是唯一一个碰网络的工具，三个边界值得单独记：
+
+- **SSRF**：工具跑在用户机器上，模型让你抓 `http://127.0.0.1:8080/admin`，打的就是本机服务。默认拒绝回环、内网、链路本地、组播和 CGNAT 地址；测试/本地调试用 `new WebFetchTool(true)` 显式放行
+- **重定向**：不能用 `HttpClient.Redirect.NORMAL` 自动跟——公网域名 302 到 `127.0.0.1` 就绕过了第一道检查。这里设 `NEVER`，自己跟，每一跳重新校验，最多 5 跳
+- **大小**：响应体流式读，最多留 2MB（多读 1 字节判断截断）；转成正文后再截到 8000 字符。`BodyHandlers.ofString()` 会把整个响应读进内存，一个 200MB 的日志链接就能把进程干掉
+
+HTML 转文本是正则做的，不执行 JavaScript。文档站、博客、新闻页够用；SPA 页面抓回来可能只有一句"请启用 JavaScript"。真渲染得上无头浏览器，那是另一个量级的依赖。
 
 ## 跑一下
 
@@ -315,7 +335,7 @@ mvn -q dependency:build-classpath -Dmdep.outputFile=target/cp.txt
 java -cp "target/classes:target/test-classes:$(cat target/cp.txt)" cn.codez.pureharness.core.ToolsCheck
 ```
 
-八个小节，从沙箱越界到 shell 注入。它会在系统临时目录里搭一个假项目，跑完删干净。重点看 ①、⑥、⑦ 的输出。
+十个小节，从沙箱越界到 shell 注入。它会在系统临时目录里搭一个假项目，跑完删干净。重点看 ①、⑤b、⑥、⑦ 的输出。
 
 单独看工具报文的字节稳定性（`ToolSchemaCheck` 验的是"同一份工具定义，多次序列化必须完全一致"，prompt cache 的前提）：
 
@@ -341,8 +361,8 @@ public interface Tool {
 | 等级 | 谁 | 依据 |
 |---|---|---|
 | `LOW` | `fs_read` `fs_glob` `fs_grep` `get_time` `calculator` | 只看不改 |
-| `MEDIUM` | `run_command` `task` | 不改状态，但可能泄露信息或间接操作 |
-| `HIGH` | `fs_write` | 会改东西 |
+| `MEDIUM` | `run_command` `web_fetch` `task` | 不改状态，但可能泄露信息或间接操作 |
+| `HIGH` | `fs_write` `fs_edit` | 会改东西 |
 
 **为什么不用布尔值**：只有"危险/安全"两档，"自主模式"就表达不出来——它要的是"低风险放行、高风险才问"。**分级是分档的前提。**
 
@@ -470,13 +490,13 @@ String answer = sub.run(prompt);
 | 工具集里**没有 `task` 自己** | 无限套娃，一个请求派生出无数个 agent |
 | 每次调用都是**全新 history** | 隔离就没意义了，等于主上下文多绕一圈 |
 
-**写权限是可配的，默认给。** 子代理默认能读能写（`fs_read` / `fs_glob` / `fs_grep` / `fs_write` / `run_command` / `get_time` / `calculator`），想收紧就：
+**写权限是可配的，默认给。** 子代理默认能读能写（`fs_read` / `fs_glob` / `fs_grep` / `fs_write` / `fs_edit` / `web_fetch` / `run_command` / `get_time` / `calculator`），想收紧就：
 
 ```java
 new SubAgentTool(model, workspace).readOnly(true)
 ```
 
-只读模式下工具集少一个 `fs_write`，system 也换成"你只能查资料，没有写文件的工具"。
+只读模式下工具集少 `fs_write` 和 `fs_edit`，system 也换成"你只能查资料，没有写文件的工具"。
 
 **为什么默认给写权限**：子代理的价值是"隔离上下文"，不是"只读"。让它能重构、能改多个文件，才真正省掉主上下文被源码塞满的问题。至于安全——它的每次工具调用都打在屏幕上（`↳ 子代理第 N 轮` 下面缩进两层），你全程看得见。
 
@@ -511,7 +531,7 @@ new SubAgentTool(model, workspace).readOnly(true)
 
 ```
 ① 上下文隔离       主历史只有 4 条，子代理读的原文没进来
-② 只读             错误：不存在名为 fs_write 的工具。可用工具：fs_read, fs_glob, fs_grep, run_command
+② 只读             错误：不存在名为 fs_write 的工具。可用工具：fs_read, fs_glob, fs_grep, run_command, get_time, calculator
 ③ 不能递归         错误：不存在名为 task 的工具
 ```
 
