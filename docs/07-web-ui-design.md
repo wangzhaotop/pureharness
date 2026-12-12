@@ -244,7 +244,7 @@ Web 适配层在 JVM 内把 `AgentLoop` 的回调转成 SSE 事件。UI 只消�
 | `compact` | `LoopListener.onCompact` | 黄铜系统事件带「10 条 → 7 条」。 |
 | `compact.failed` | `LoopListener.onCompactFailed` | 黄铜警告条 + 原因。 |
 | `truncate` | `LoopListener.onTruncate` | 陶土红警告条，明确中间消息丢失。 |
-| `run.end` | `AgentLoop.run` 返回 | 回合完成；记录 usage；右栏停止计时。 |
+| `run.end` | `AgentLoop.run` 返回 | 回合完成；带 `usage`（服务端真值）；右栏停止计时。 |
 | `error` | `LlmException` / 适配层异常 | 当前回合错误条；保留已流出的内容。 |
 
 审批是唯一需要反向通道的状态：`POST /api/runs/{runId}/approvals/{approvalId}`，body `{ decision: "allow" | "deny" | "always" }`；SSE 连接保持，服务端放行被阻塞的 `AgentLoop` 线程。
@@ -311,7 +311,7 @@ type AgentEvent =
   | { type: "approval.request"; id: string; tool: string; arguments: string }
   | { type: "approval.resolved"; id: string; decision: string }
   | { type: "compact"; before: number; after: number }
-  | { type: "run.end"; usage?: { input: number; output: number } }
+  | { type: "run.end"; usage?: { promptTokens: number; completionTokens: number; totalTokens: number } }
   | { type: "error"; message: string };
 
 async function readSse(

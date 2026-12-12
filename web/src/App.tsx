@@ -328,6 +328,7 @@ export default function App() {
             status: "done",
             endedAt: Date.now(),
             startedAt: current.startedAt || Date.now(),
+            usage: data.usage ?? current.usage,
           }));
           break;
         case "run.cancelled":

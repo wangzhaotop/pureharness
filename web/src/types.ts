@@ -64,6 +64,13 @@ export interface PendingApproval {
   risk: "LOW" | "MEDIUM" | "HIGH" | string;
 }
 
+/** 服务端返回的真实 token 用量。跟 tokenEstimate（本地硬估）不是一回事。 */
+export interface TokenUsage {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+}
+
 export type TurnStatus = "streaming" | "waiting" | "done" | "error" | "cancelled";
 
 export interface AssistantTurn {
@@ -79,6 +86,8 @@ export interface AssistantTurn {
   endedAt?: number;
   error?: string;
   approval?: PendingApproval;
+  /** 本次 run 的真实用量，run.end 时才有。Mock 模式或网关不回 usage 时是 undefined。 */
+  usage?: TokenUsage;
 }
 
 export interface UserItem {
@@ -96,6 +105,7 @@ export interface AgentEventPayload {
   runId?: string;
   sessionId?: string;
   tokenEstimate?: number;
+  usage?: TokenUsage;
   model?: string;
   round?: number;
   historySize?: number;

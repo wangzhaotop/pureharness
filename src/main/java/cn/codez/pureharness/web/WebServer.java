@@ -9,6 +9,7 @@ import cn.codez.pureharness.llm.ChatModel;
 import cn.codez.pureharness.llm.Message;
 import cn.codez.pureharness.llm.ModelConfig;
 import cn.codez.pureharness.llm.ToolCall;
+import cn.codez.pureharness.llm.Usage;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -202,11 +203,21 @@ public final class WebServer {
             ));
 
             String answer = runtime.agent.run(content);
-            context.emit("run.end", Map.of(
-                    "runId", runId,
-                    "content", answer == null ? "" : answer,
-                    "tokenEstimate", runtime.tokenEstimate()
-            ));
+
+            // usage 是服务端返回的真值；tokenEstimate 是本地硬估。
+            // 两个都发：前端优先显示真值，没有时回落到估算。
+            Usage usage = runtime.agent.lastUsage();
+            Map<String, Object> endPayload = new LinkedHashMap<>();
+            endPayload.put("runId", runId);
+            endPayload.put("content", answer == null ? "" : answer);
+            endPayload.put("tokenEstimate", runtime.tokenEstimate());
+            if (usage != null && usage.isPresent()) {
+                endPayload.put("usage", Map.of(
+                        "promptTokens", usage.promptTokens(),
+                        "completionTokens", usage.completionTokens(),
+                        "totalTokens", usage.totalTokens()));
+            }
+            context.emit("run.end", endPayload);
         } catch (Exception e) {
             String message = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
             context.emit("error", Map.of("runId", runId, "message", message));

@@ -4,6 +4,7 @@ import cn.codez.pureharness.llm.ChatModel;
 import cn.codez.pureharness.llm.ChatResponse;
 import cn.codez.pureharness.llm.Message;
 import cn.codez.pureharness.llm.ToolCall;
+import cn.codez.pureharness.llm.Usage;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -39,6 +40,14 @@ public final class AgentLoop {
 
     /** 上下文压缩器。为 null 表示不压缩（历史会一直涨到窗口上限）。 */
     private Compactor compactor;
+
+    /**
+     * 上一次 run 的真实 token 用量（所有轮次 + 压缩调用之和）。
+     * <p>
+     * 为什么不用估算：{@code TokenEstimator} 是字符数硬估，误差 ±20%。
+     * 界面上要显示"这次花了多少"，就得用服务端返回的真值，否则跟账单对不上。
+     */
+    private Usage lastUsage = Usage.ZERO;
 
     /**
      * 连续压缩失败次数。
@@ -98,12 +107,26 @@ public final class AgentLoop {
     }
 
     /**
+     * 上一次 {@link #run} 的真实用量。
+     * <p>
+     * 包含两部分的钱：每轮调模型的 usage，以及压缩时那次摘要调用的 usage。
+     * Mock 模式或网关不回 usage 时是 {@link Usage#ZERO}——用 {@link Usage#isPresent()} 判断。
+     */
+    public Usage lastUsage() {
+        return lastUsage;
+    }
+
+    /**
      * 跑一轮对话：从用户这句话开始，一直转到模型不再要工具为止。
      *
      * @return 模型的最终回答（内容同时也通过 onDelta 流式输出过了）
      */
     public String run(String userInput) {
         history.add(Message.user(userInput));
+
+        // 本次 run 的累计用量。每轮都更新 lastUsage，这样中途 return 也能读到最新的
+        Usage total = Usage.ZERO;
+        lastUsage = Usage.ZERO;
 
         for (int round = 1; round <= maxRounds; round++) {
             listener.onRound(round, history.size());
@@ -119,6 +142,8 @@ public final class AgentLoop {
                     history.clear();
                     history.addAll(compacted);
                     compactFailures = 0;   // 通了就从零开始数
+                    total = total.plus(compactor.lastUsage());   // 摘要调用的钱也算
+                    lastUsage = total;
                     listener.onCompact(before, history.size());
                 } catch (Compactor.CompactionException e) {
                     // 压缩失败（429 / 超时 / 摘要为空）：history 一个字都没动，下轮再试
@@ -144,6 +169,10 @@ public final class AgentLoop {
             // ===== 1. 调模型 =====
             // 每轮都传 tools.schemas()——工具清单是请求的一部分，不是会话状态。
             ChatResponse response = model.chatStream(history, tools.schemas(), onDelta, onReasoning);
+
+            // 记账：这一轮花了多少，累加进本次 run 的总量
+            total = total.plus(response.usage());
+            lastUsage = total;
 
             // ===== 2. 模型的回复就是下一条历史消息 =====
             // 这一行是整个 Agent 的支点。想通它，后面全顺。

@@ -83,6 +83,20 @@ export function SignalPanel({ tokenEstimate, threshold, sessionId, activeTurn, n
           </span>
         </div>
 
+        {/* 真实用量：服务端返回的 usage，不是本地估算。跑完才有。 */}
+        {activeTurn?.usage ? (
+          <div className="signal-token-line">
+            <span className="muted">本次运行</span>
+            <span className="mono">
+              {activeTurn.usage.totalTokens.toLocaleString("en-US")}
+              <span className="muted">
+                {" "}· 入 {activeTurn.usage.promptTokens.toLocaleString("en-US")} / 出{" "}
+                {activeTurn.usage.completionTokens.toLocaleString("en-US")}
+              </span>
+            </span>
+          </div>
+        ) : null}
+
         <div className="signal-events">
           <div className="signal-events-head">
             <span>事件轨</span>

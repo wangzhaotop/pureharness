@@ -2,11 +2,15 @@ package cn.codez.pureharness.core;
 
 import cn.codez.pureharness.core.tools.CalculatorTool;
 import cn.codez.pureharness.core.tools.GetTimeTool;
+import cn.codez.pureharness.llm.ChatModel;
+import cn.codez.pureharness.llm.ChatResponse;
 import cn.codez.pureharness.llm.Message;
 import cn.codez.pureharness.llm.MockChatModel;
 import cn.codez.pureharness.llm.ToolCall;
+import cn.codez.pureharness.llm.Usage;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * AgentLoop 验收：用 Mock 剧本模拟"模型要工具 → 执行 → 回填 → 再问"的全过程。
@@ -126,6 +130,47 @@ public final class AgentLoopCheck {
         System.out.println("   " + limitedAnswer);
         check("达到上限后停下", limitedAnswer.contains("最大轮次"));
         check("历史条数受控（1 user + 3×(assistant+tool) = 7）", limited.history().size() == 7);
+
+        // ========== ⑥ 真实用量累加 ==========
+        System.out.println();
+        System.out.println("⑥ 多轮调用的 usage 累加");
+        ChatModel metered = new ChatModel() {
+            private int calls;
+
+            @Override
+            public String modelName() {
+                return "metered";
+            }
+
+            @Override
+            public ChatResponse chat(List<Message> messages,
+                                     List<Map<String, Object>> toolList) {
+                calls++;
+                // 每轮固定 100 输入 / 10 输出，方便验证加法
+                cn.codez.pureharness.llm.Usage usage =
+                        new cn.codez.pureharness.llm.Usage(100, 10, 110);
+                if (calls == 1) {
+                    Message message = new Message(Message.ASSISTANT, "",
+                            List.of(new ToolCall("u1", "get_time", "{}")), null);
+                    return new ChatResponse(message, usage, "tool_calls");
+                }
+                return new ChatResponse(Message.assistant("好了"), usage, "stop");
+            }
+        };
+
+        AgentLoop meteredAgent = new AgentLoop(metered, tools);
+        meteredAgent.run("现在几点");
+        cn.codez.pureharness.llm.Usage total = meteredAgent.lastUsage();
+        System.out.println("   两轮累计：" + total);
+        check("promptTokens = 200（两轮各 100）", total.promptTokens() == 200);
+        check("completionTokens = 20", total.completionTokens() == 20);
+        check("totalTokens = 220", total.totalTokens() == 220);
+        check("isPresent() 为 true", total.isPresent());
+
+        // Mock 模式没有 usage，应该是 ZERO 且 isPresent() false
+        AgentLoop mockAgent = new AgentLoop(new MockChatModel().thenReply("ok"), tools);
+        mockAgent.run("你好");
+        check("Mock 模式 lastUsage 是 ZERO", !mockAgent.lastUsage().isPresent());
 
         System.out.println();
         System.out.println("结果：" + passed + " 通过, " + failed + " 失败");

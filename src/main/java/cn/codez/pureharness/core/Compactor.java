@@ -4,6 +4,7 @@ import cn.codez.pureharness.llm.ChatModel;
 import cn.codez.pureharness.llm.ChatResponse;
 import cn.codez.pureharness.llm.Message;
 import cn.codez.pureharness.llm.ToolCall;
+import cn.codez.pureharness.llm.Usage;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -47,6 +48,19 @@ public final class Compactor {
 
     /** 摘要输入的总长度上限，防止"为了压缩反而先炸一次"。 */
     private static final int MAX_TRANSCRIPT_CHARS = 24000;
+
+    /**
+     * 上一次摘要调用的用量。
+     * <p>
+     * 压缩本身也要花钱——把这段算进去，agent 的 token 账才是完整的。
+     * 只记最后一次，不累加：调用方每次压缩后加一次，累加会导致重复计账。
+     */
+    private Usage lastUsage = Usage.ZERO;
+
+    /** 上一次摘要调用花了多少。没压过就是 ZERO。 */
+    public Usage lastUsage() {
+        return lastUsage;
+    }
 
     private final ChatModel model;
     private final int maxTokens;
@@ -215,6 +229,7 @@ public final class Compactor {
         ChatResponse response;
         try {
             response = model.chat(request);
+            lastUsage = response.usage();   // 压缩的钱也是钱
         } catch (RuntimeException e) {
             // 429 / 超时 / 网络错误——不要降级，直接抛出去让调用方放弃这次压缩
             throw new CompactionException("摘要调用失败：" + e.getMessage(), e);
