@@ -11,9 +11,14 @@ interface TopbarProps {
   startedAt: number;
   now: number;
   tokenEstimate: number;
-  threshold: number;
+  contextWindow: number;
   onMenu: () => void;
   onToggleInspector: () => void;
+}
+
+function shortWindow(value: number): string {
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
+  return `${Math.round(value / 1000)}k`;
 }
 
 export function Topbar({
@@ -25,7 +30,7 @@ export function Topbar({
   startedAt,
   now,
   tokenEstimate,
-  threshold,
+  contextWindow,
   onMenu,
   onToggleInspector,
 }: TopbarProps) {
@@ -63,9 +68,9 @@ export function Topbar({
             ))}
           </div>
         ) : null}
-        <div className="token-chip">
+        <div className="token-chip" title="当前上下文估算 / 模型上下文窗口">
           <span>{Math.round(tokenEstimate).toLocaleString("en-US")}</span>
-          <span className="token-divider">/ {Math.round(threshold / 1000)}k</span>
+          <span className="token-divider">/ {shortWindow(contextWindow)}</span>
         </div>
         <button className="icon-button" aria-label="切换运行面板" onClick={onToggleInspector}>
           <Activity size={17} />

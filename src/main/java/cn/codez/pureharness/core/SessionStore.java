@@ -83,6 +83,25 @@ public final class SessionStore {
         Map<String, Object> wire = new LinkedHashMap<>();
         wire.put("id", session.id());
         wire.put("createdAt", session.createdAt());
+        // title 空着就不写：老文件里"没有 title 字段"和"title 为空"是一回事，没必要落个空串
+        if (session.title() != null && !session.title().isBlank()) {
+            wire.put("title", session.title());
+        }
+        // pinned 只在 true 时写：默认 false 不落盘，文件更清爽，也方便人肉翻看
+        if (session.pinned()) {
+            wire.put("pinned", true);
+        }
+        // projectId 的落盘规则是三态，不能只用一个"写/不写"表达：
+        //   默认项目 → 不写字段（老版本文件里没有它，读回来也按 default 算，两者等价）
+        //   具体项目 → 写 id
+        //   无项目   → 写空串。这一格是必需的：字段缺失代表"升级前的默认项目"，
+        //              想让 null 熬过一次存盘再读回来，就必须留一个和"缺失"不同的标记
+        String projectId = session.projectId();
+        if (projectId == null) {
+            wire.put("projectId", "");
+        } else if (!Project.DEFAULT_ID.equals(projectId)) {
+            wire.put("projectId", projectId);
+        }
         List<Map<String, Object>> messages = new ArrayList<>(session.history().size());
         for (Message message : session.history()) {
             Map<String, Object> item = message.toWire();
@@ -94,11 +113,29 @@ public final class SessionStore {
                 usageWire.put("prompt_tokens", usage.promptTokens());
                 usageWire.put("completion_tokens", usage.completionTokens());
                 usageWire.put("total_tokens", usage.totalTokens());
+                if (usage.cachedTokens() > 0) {
+                    usageWire.put("cached_tokens", usage.cachedTokens());
+                }
                 item.put("usage", usageWire);
             }
             messages.add(item);
         }
         wire.put("messages", messages);
+
+        // 计划清单：空表不落盘。老文件里没有这个字段，读回来也是空表，
+        // 所以"没有计划"和"字段缺失"是同一件事，没必要写个空数组进去。
+        List<TodoItem> todos = session.todos();
+        if (!todos.isEmpty()) {
+            List<Map<String, Object>> todoWire = new ArrayList<>(todos.size());
+            for (TodoItem todo : todos) {
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("id", todo.id());
+                item.put("text", todo.text());
+                item.put("status", todo.status().wireName());
+                todoWire.add(item);
+            }
+            wire.put("todos", todoWire);
+        }
 
         long now = System.currentTimeMillis();
         try {
@@ -111,6 +148,17 @@ public final class SessionStore {
             throw new RuntimeException("保存会话失败：" + file + "（" + e.getMessage() + "）", e);
         }
         session.touch(now);
+    }
+
+    /**
+     * 这个 id 有没有对应的会话文件。
+     * <p>
+     * 给 Web 路由判断 404 用：直接 {@link #load} 再 catch 也能做，但那会把
+     * "文件不存在"和"文件坏了"混成一件事，前者该 404、后者该 500。
+     * id 的路径校验仍然走 {@link #fileOf}，非法 id 会抛 IllegalArgumentException。
+     */
+    public boolean exists(String id) {
+        return Files.isRegularFile(fileOf(id));
     }
 
     /**
@@ -148,8 +196,65 @@ public final class SessionStore {
         } catch (IOException e) {
             throw new RuntimeException("列出会话失败：" + root + "（" + e.getMessage() + "）", e);
         }
-        sessions.sort(Comparator.comparingLong(Session::updatedAt).reversed());
+        // 置顶优先（pinned=true 排前面），同档位内再按修改时间倒序
+        sessions.sort(Comparator
+                .comparingInt((Session session) -> session.pinned() ? 0 : 1)
+                .thenComparing(Comparator.comparingLong(Session::updatedAt).reversed()));
         return sessions;
+    }
+
+    /**
+     * 全部会话，<b>包含无项目的通用对话</b>，排序规则和 {@link #list()} 完全一致
+     * （pinned 优先 + updatedAt 倒序）。
+     * <p>
+     * 和 {@link #list()} 的区别只有一个：{@code list()} 本来就返回全部（它不按项目筛），
+     * 但语义上它是"磁盘上有哪些会话文件"，而这里是"侧边栏要展示的所有会话"——
+     * 包括 projectId 为 null 的那些。分开两个名字是为了让调用方读代码时不会想当然：
+     * {@code list(projectId)} 才是按项目筛，{@code listAll()} 永远不筛。
+     */
+    public List<Session> listAll() {
+        return list();
+    }
+
+    /**
+     * 某个项目下的会话，排序规则和 {@link #list()} 一致。
+     * <p>
+     * 过滤在内存里做而不是按文件名：会话文件名只有 id，不带项目信息，
+     * 硬要按目录分就得在升级时搬文件，那会把"旧会话还在原地"这件事搞砸。
+     * 会话量是几百个的量级，全读一遍再筛完全够用。
+     * <p>
+     * <b>无项目的会话不会被 {@code list(null)} 捞到</b>：{@code null} 在这里按
+     * {@link Project#DEFAULT_ID} 处理（WebServer 的 activeProjectId 理论上不会 null，
+     * 少一层空指针总归是好事）。无项目会话只走 {@link #listAll()} 再按 null 过滤。
+     *
+     * @param projectId 项目 id；{@code null} / 空白 视作 {@link Project#DEFAULT_ID}
+     */
+    public List<Session> list(String projectId) {
+        String wanted = projectId == null || projectId.isBlank()
+                ? Project.DEFAULT_ID
+                : projectId.strip();
+        List<Session> filtered = new ArrayList<>();
+        for (Session session : list()) {
+            if (wanted.equals(session.projectId())) {
+                filtered.add(session);
+            }
+        }
+        return filtered;
+    }
+
+    /**
+     * 删除一个会话。只删 {@code sessions/} 下的单个 json 文件，
+     * id 仍然走 {@link #fileOf} 的路径校验，不能借删除跳到别的目录。
+     */
+    public void delete(String id) {
+        Path file = fileOf(id);
+        try {
+            if (!Files.deleteIfExists(file)) {
+                throw new RuntimeException("会话不存在：" + id);
+            }
+        } catch (IOException e) {
+            throw new RuntimeException("删除会话失败：" + file + "（" + e.getMessage() + "）", e);
+        }
     }
 
     /**
@@ -221,9 +326,54 @@ public final class SessionStore {
         }
 
         Session session = new Session(id, number(wire.get("createdAt"), 0L), history);
+        // 老文件没有 title / pinned 字段：text() 给 null、bool() 给 false，正好是默认值
+        session.setTitle(text(wire.get("title")));
+        session.setPinned(bool(wire.get("pinned")));
+        // projectId 是三态，判定顺序不能反：
+        //   字段缺失（老文件）→ default，等价于升级前"所有会话都在启动目录那个项目里"
+        //   字段存在但为空/null → null，即无项目的通用对话
+        //   字段存在且有值     → 那个项目
+        // 不能直接 setProjectId(text(...))：text() 对缺失也返回 null，
+        // 会把老文件误判成"无项目"，让升级前的会话从项目列表里整批消失。
+        if (wire.containsKey("projectId")) {
+            session.setProjectId(text(wire.get("projectId")));
+        } else {
+            session.setProjectId(Project.DEFAULT_ID);
+        }
+        // 老文件没有 todos：读出来就是空表，和"没建过计划"一致
+        session.setTodos(readTodos(wire.get("todos")));
         // 修改时间以文件为准：/sessions 排的是"什么时候动过"，不是"什么时候建的"
         session.touch(lastModified(file));
         return session;
+    }
+
+    /**
+     * 读回计划清单。
+     * <p>
+     * 坏记录逐条跳过而不是整份作废：清单是"帮助模型别忘事"的辅助信息，
+     * 丢一条比整个会话打不开好得多。缺 id 的交给 {@link TodoItem} 的紧凑构造器补。
+     */
+    private static List<TodoItem> readTodos(Object raw) {
+        if (!(raw instanceof List<?> items)) {
+            return List.of();
+        }
+        List<TodoItem> todos = new ArrayList<>(items.size());
+        for (Object entry : items) {
+            if (entry instanceof Map<?, ?> map) {
+                String text = text(map.get("text"));
+                if (text == null || text.isBlank()) {
+                    continue;   // 没有正文的待办没有意义
+                }
+                todos.add(new TodoItem(
+                        text(map.get("id")),
+                        text,
+                        TodoItem.Status.parse(map.get("status"))));
+            } else if (entry instanceof String text && !text.isBlank()) {
+                // 容忍纯字符串写法：["改 A", "改 B"]
+                todos.add(new TodoItem(null, text));
+            }
+        }
+        return todos;
     }
 
     private Path fileOf(String id) {
@@ -261,6 +411,10 @@ public final class SessionStore {
 
     private static long number(Object value, long fallback) {
         return value instanceof Number n ? n.longValue() : fallback;
+    }
+
+    private static boolean bool(Object value) {
+        return value instanceof Boolean b && b;
     }
 
     private static void deleteQuietly(Path file) {

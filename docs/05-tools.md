@@ -308,6 +308,8 @@ check("src 目录还在", Files.exists(temp.resolve("src/main/Alpha.java")));
 | `run_command` | 跑只读命令 | 白名单 + 不走 shell + 30 秒超时 |
 
 > MCP 工具不在这张表里：它们由 `mcp.json` 动态接入，统一叫 `mcp__<server>__<tool>`，详见 [08 · MCP 接入](08-mcp.md)。
+>
+> `skills_list` / `skill_view` / `skill_read` 是技能加载器：只负责按需把提示词/附件读进上下文，不是业务动作，详见 [09 · Skills](09-skills.md)。
 
 两个设计点值得记：`fs_read` **带行号**（没有行号，模型只能说"在某个方法里"，你没法定位），而且**默认只读 400 行**（5000 行文件全塞进上下文就是几万 token，一次吃掉半个窗口），返回头还会提示"还有 N 行，用 offset=X 继续"。`fs_grep` 的结果格式是 `文件:行号: 内容`——模型想知道 `ChatModel` 在哪定义，grep 一下只花几十 token，不用把 30 个文件全读一遍。
 

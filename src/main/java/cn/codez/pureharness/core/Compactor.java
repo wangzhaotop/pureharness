@@ -63,7 +63,8 @@ public final class Compactor {
     }
 
     private final ChatModel model;
-    private final int maxTokens;
+    /** 运行时可调。Web 端的“自动压缩”下拉改的就是它。 */
+    private volatile int maxTokens;
     private final int keepRecent;
 
     public Compactor(ChatModel model) {
@@ -83,6 +84,17 @@ public final class Compactor {
         // 非法值才回落默认，不要偷偷把用户设的阈值抬高
         this.maxTokens = maxTokens <= 0 ? 32000 : maxTokens;
         this.keepRecent = Math.max(2, keepRecent);
+    }
+
+    /** 调整压缩阈值（token 数）。已经在跑的会话下一轮就会按新值判断。 */
+    public Compactor setMaxTokens(int maxTokens) {
+        this.maxTokens = maxTokens <= 0 ? 32000 : maxTokens;
+        return this;
+    }
+
+    /** 当前压缩阈值。 */
+    public int maxTokens() {
+        return maxTokens;
     }
 
     /**

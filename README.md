@@ -7,10 +7,10 @@
 **不引用任何 LLM 官方 SDK**，从 `java.net.http.HttpClient` 开始写，把"一次对话"拆到字节级别看清。
 
 ```
-59 个类 · 8784 行主代码 · 3572 行自检 · 零 LLM 依赖
+65 个类 · 9979 行主代码 · 3950 行自检 · 零 LLM 依赖
 ```
 
-10 个内置工具：查时间、四则运算、读文件、找文件、搜内容、写文件、精确替换、抓网页、跑只读命令，以及**派子代理调研**。
+13 个内置工具：查时间、四则运算、读文件、找文件、搜内容、写文件、精确替换、抓网页、跑只读命令、派子代理调研，以及 `skills_list` / `skill_view` / `skill_read` 三个技能加载器。
 另外支持 **MCP**：工作区放一个 `mcp.json`，就能把外部系统的工具/资源/提示词接进来（stdio + Streamable HTTP）。
 写文件、跑命令、抓网页要你点头、会话落盘、超阈值自动压缩上下文、报文全程可见。
 
@@ -85,6 +85,13 @@ pureharness/
 │       ├── Approver.java        人工审批接口
 │       ├── ApprovalMode.java    三档：确认 / 自主 / 完全
 │       ├── Risk.java            工具风险等级
+│       ├── ContextReport.java   上下文拆解（六类资产 / 缓存 / 轮次）
+│       ├── skills/              ← Skills：渐进式披露
+│       │   ├── Skill.java       一个技能（L1 元数据 + L2 正文）
+│       │   ├── SkillRegistry.java 扫描、manifest、按需读正文/附件
+│       │   ├── SkillListTool.java   skills_list
+│       │   ├── SkillViewTool.java   skill_view（L2）
+│       │   └── SkillReadTool.java   skill_read（L3）
 │       └── tools/
 │           ├── GetTimeTool.java      查时间
 │           ├── CalculatorTool.java   四则运算
@@ -105,11 +112,12 @@ pureharness/
 │       ├── McpMetaTool.java      resources / prompts / lazy 元工具
 │       ├── ModelSamplingHandler.java sampling：server 反向调模型
 │       └── McpManager.java       配置、连接、注册、刷新、状态
-├── src/test/java/               15 个自检，全部零依赖、不联网
+├── src/test/java/               17 个自检，全部零依赖、不联网
 ├── web/                         Vite + React 19 前端工作台
-├── docs/                        七篇教程 + Web UI 设计
+├── docs/                        九篇教程 + Web UI 设计
+├── skills/                      示例技能包（code-review / report）
 ├── mcp.json.example             MCP 配置模板
-└── .github/workflows/ci.yml     push 自动跑完 15 个自检
+└── .github/workflows/ci.yml     push 自动跑完 17 个自检
 ```
 
 ---
@@ -145,7 +153,7 @@ mvn -q exec:java
 **调压缩参数**
 
 ```bash
-# 历史超过多少估算 token 就压缩，默认 32000
+# 历史超过多少估算 token 就压缩；不填时按模型窗口的 80% 自动计算
 export PUREHARNESS_COMPACT_THRESHOLD=8000
 # 压缩时保留最近几条原文，默认 6
 export PUREHARNESS_COMPACT_KEEP=4
@@ -170,10 +178,11 @@ mvn -q -Pweb compile exec:java
 ```
 
 端口可用 `PUREHARNESS_WEB_PORT=8080` 或 `-Dpureharness.web.port=8080` 改。
-页面左下角可以切换深色 / 浅色；审批档位可在输入台左侧循环切换。
+页面左下角可以切换深色 / 浅色；审批档位在输入台左侧点击选择。
+输入台里的圆环显示上下文用量，点开可以调自动压缩阈值、立即压缩。
 品牌图标（favicon / Apple Touch / PWA）在 `web/public/`，源文件是 `favicon.svg`。
 
-右侧信号面板有两个 token 数字，**别搞混**：
+右侧信号面板默认收起，点顶栏右上角的脉冲图标展开；它有两个 token 数字，**别搞混**：
 
 | | 含义 | 来源 |
 |---|---|---|
@@ -226,6 +235,48 @@ mvn -q -Pweb compile exec:java
 
 ---
 
+## Skills
+
+工作区放 `skills/<name>/SKILL.md`（示例见 `skills/code-review/`），启动时只加载 L1 元数据：
+
+- **L1**：`name + description + triggers` 进 system prompt，约 20-50 token/技能
+- **L2**：`SKILL.md` 正文由模型调 `skill_view` 按需加载
+- **L3**：`references/`、`scripts/` 由 `skill_read` 再按需读取
+
+```yaml
+---
+name: code-review
+description: 审查代码变更，按严重程度给出问题清单。用户说 review、评审时使用。
+triggers: [review, 评审, 检查设计]
+---
+```
+
+`skill_view` 只返回正文 + 附件清单；正文说“读 references/checklist.md”时，模型才调 `skill_read`。路径锁在技能目录内，不能读 `../../.ssh/id_rsa`。
+
+CLI `/skills` 查看清单，详细原理见 [09 · Skills](docs/09-skills.md)。
+
+---
+
+## 上下文拆解
+
+`/context` 按五类资产 + 剩余空间拆当前请求的 token：
+
+- 系统提示词（基础提示，摘要单列）
+- 工具 schema
+- 技能（L1 + `skill_view`/`skill_read` 加载的正文/附件）
+- 工具结果
+- 会话内容（user + assistant + tool_calls 参数）
+- 剩余空间 = `contextWindow - used`
+
+Web 右侧信号面板用圆环显示上下文占比，并可直接调整自动压缩阈值；完整的六类拆解仍可通过 `ContextReport` / CLI `/context` 查看。
+窗口容量不填时自动从网关 `/v1/models` 的 `context_length` 读取，查不到才用
+128000；也可以用 `pureharness.context-window` 显式指定。它和 `compact-threshold`
+是两回事：前者是模型能力，后者是主动压缩的位置（默认取窗口的 80%）。
+
+详细架构和时序图见 [10 · 上下文拆解](docs/10-context.md)。
+
+---
+
 ## 命令
 
 输入 `/` 开头当命令，不当成对话内容。会话自动落盘到 `~/.pureharness/sessions/`，重启接着聊。
@@ -239,6 +290,8 @@ mvn -q -Pweb compile exec:java
 | `/use <id>` | 切换到指定会话 |
 | `/mode` | 查看或切换审批档位（confirm / auto / full） |
 | `/mcp` | 查看 MCP server / 工具状态 |
+| `/skills` | 查看已加载的技能（L1 清单） |
+| `/context` | 查看上下文 token 拆解 |
 | `/trace on\|off` | 开关报文观察 |
 | `/help` | 列出命令 |
 | `exit` / `quit` | 退出 |
@@ -352,6 +405,8 @@ java -cp "$CP" cn.codez.pureharness.core.AgentLoopCheck     # 循环 / 并行工
 java -cp "$CP" cn.codez.pureharness.core.ToolSchemaCheck    # 工具定义字节稳定性
 java -cp "$CP" cn.codez.pureharness.core.ToolsCheck         # 沙箱越界 / 命令白名单 / shell 注入
 java -cp "$CP" cn.codez.pureharness.core.WebFetchCheck      # HTML 转正文 / 重定向 / 截断 / SSRF
+java -cp "$CP" cn.codez.pureharness.core.skills.SkillsCheck # Skills：渐进式披露 / 路径沙箱
+java -cp "$CP" cn.codez.pureharness.core.ContextCheck       # 上下文拆解：六类资产 / 缓存 / 轮次
 java -cp "$CP" cn.codez.pureharness.mcp.McpCheck            # MCP：stdio / HTTP / 资源 / 通知
 java -cp "$CP" cn.codez.pureharness.core.CompactorCheck     # token 估算 / 安全切点 / 防抖 / 截断兜底
 java -cp "$CP" cn.codez.pureharness.core.SessionCheck       # 会话落盘往返 / 排序 / 连续失败截断
@@ -360,13 +415,13 @@ java -cp "$CP" cn.codez.pureharness.core.ApprovalCheck      # 审批 / 拒绝 / 
 java -cp "$CP" cn.codez.pureharness.web.WebCheck           # Web：配置 / 会话 / SSE / 审批回传
 ```
 
-15 个自检，280+ 条断言。CI 里每次 push 都会跑一遍。
+17 个自检，340+ 条断言。CI 里每次 push 都会跑一遍。
 
 ---
 
 ## 教程
 
-`docs/` 下有七篇，从"一条消息长什么样"一路讲到"那个循环"和 MCP：
+`docs/` 下有九篇，从"一条消息长什么样"一路讲到"那个循环"、MCP、Skills 和上下文拆解：
 
 | 篇 | 讲什么 |
 |---|---|
@@ -378,6 +433,8 @@ java -cp "$CP" cn.codez.pureharness.web.WebCheck           # Web：配置 / 会�
 | [06 循环](docs/06-loop.md) | 那四步、压缩、以及压缩失败时该怎么办 |
 | [07 Web UI](docs/07-web-ui-design.md) | 「黑曜石仪表台」视觉规范：布局、组件状态、动效与最小实现顺序 |
 | [08 MCP](docs/08-mcp.md) | JSON-RPC、stdio / HTTP、工具桥接、资源与提示词、安全边界 |
+| [09 Skills](docs/09-skills.md) | 渐进式披露：L1 元数据、L2 正文、L3 附件，以及路径沙箱 |
+| [10 上下文拆解](docs/10-context.md) | 六类资产、按轮次/工具拆分、缓存命中与剩余容量 |
 
 ---
 

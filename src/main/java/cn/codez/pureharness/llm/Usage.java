@@ -15,9 +15,19 @@ import java.util.Map;
  * @version 1.0
  * @data 2026/12/8 22:46
  */
-public record Usage(long promptTokens, long completionTokens, long totalTokens) {
+public record Usage(long promptTokens, long completionTokens, long totalTokens, long cachedTokens) {
 
-    public static final Usage ZERO = new Usage(0, 0, 0);
+    public static final Usage ZERO = new Usage(0, 0, 0, 0);
+
+    /** 老调用点兼容：不关心缓存命中时用三参构造。 */
+    public Usage(long promptTokens, long completionTokens, long totalTokens) {
+        this(promptTokens, completionTokens, totalTokens, 0);
+    }
+
+    /** 缓存命中率。网关没上报 cached_tokens 时返回 0。 */
+    public double cacheHitRate() {
+        return promptTokens <= 0 ? 0 : Math.min(1.0, (double) cachedTokens / promptTokens);
+    }
 
     /**
      * 累加。一次 agent run 会调好几轮模型，总用量是各轮之和。
@@ -32,7 +42,8 @@ public record Usage(long promptTokens, long completionTokens, long totalTokens) 
         return new Usage(
                 promptTokens + other.promptTokens,
                 completionTokens + other.completionTokens,
-                totalTokens + other.totalTokens);
+                totalTokens + other.totalTokens,
+                cachedTokens + other.cachedTokens);
     }
 
     /** 有没有真实数据。全 0 说明网关没返回 usage（Mock 模式或某些本地网关）。 */
@@ -45,10 +56,28 @@ public record Usage(long promptTokens, long completionTokens, long totalTokens) 
             return ZERO;
         }
 
-        return new Usage(
-                Wire.num(wire,"prompt_tokens",0),
-                Wire.num(wire,"completion_tokens",0),
-                Wire.num(wire,"total_tokens",0)
-        );
+        long prompt = Wire.num(wire, "prompt_tokens", 0);
+        long completion = Wire.num(wire, "completion_tokens", 0);
+        long total = Wire.num(wire, "total_tokens", 0);
+
+        // 不同厂商的缓存字段不一样，按常见变体依次尝试：
+        // OpenAI: prompt_tokens_details.cached_tokens
+        // DeepSeek: prompt_cache_hit_tokens
+        // Anthropic 风格: cache_read_input_tokens
+        long cached = 0;
+        Map<String, Object> details = Wire.asObj(wire.get("prompt_tokens_details"));
+        if (details != null) {
+            cached = Wire.num(details, "cached_tokens", 0);
+        }
+        if (cached == 0) {
+            cached = Wire.num(wire, "cached_tokens", 0);
+        }
+        if (cached == 0) {
+            cached = Wire.num(wire, "prompt_cache_hit_tokens", 0);
+        }
+        if (cached == 0) {
+            cached = Wire.num(wire, "cache_read_input_tokens", 0);
+        }
+        return new Usage(prompt, completion, total, cached);
     }
 }

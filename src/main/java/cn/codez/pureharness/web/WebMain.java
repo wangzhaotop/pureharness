@@ -31,6 +31,8 @@ public final class WebMain {
         System.out.println("pureharness web —— 手搓 Agent 的 Web 工作台");
         System.out.println("地址：http://localhost:" + server.port());
         System.out.println("模型：" + ModelConfig.describe());
+        System.out.println("上下文窗口：" + String.format("%,d", ModelConfig.contextWindow())
+                + " tokens（压缩阈值 " + String.format("%,d", ModelConfig.compactThreshold()) + "）");
         System.out.println("工作区：" + Workspace.currentDir().root());
         System.out.println("审批：确认 / 自主 / 完全（输入台左下角切换）；主题在会话栏底部切换");
         System.out.println("按 Ctrl+C 退出");

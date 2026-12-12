@@ -129,7 +129,7 @@ public final class SubAgentTool implements Tool {
                 .register(new FsReadTool(workspace))
                 .register(new FsGlobTool(workspace))
                 .register(new FsGrepTool(workspace))
-                .register(new WebFetchTool())
+                .register(new RetryingTool(new WebFetchTool()))
                 .register(new RunCommandTool(workspace))
                 .register(new GetTimeTool())
                 .register(new CalculatorTool());

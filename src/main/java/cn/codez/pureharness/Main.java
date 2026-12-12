@@ -4,6 +4,7 @@ import cn.codez.pureharness.core.AgentLoop;
 import cn.codez.pureharness.core.ApprovalMode;
 import cn.codez.pureharness.core.Approver;
 import cn.codez.pureharness.core.Compactor;
+import cn.codez.pureharness.core.ContextReport;
 import cn.codez.pureharness.core.LoopListener;
 import cn.codez.pureharness.core.Session;
 import cn.codez.pureharness.core.SessionStore;
@@ -11,6 +12,8 @@ import cn.codez.pureharness.core.TokenEstimator;
 import cn.codez.pureharness.core.Tool;
 import cn.codez.pureharness.core.ToolRegistry;
 import cn.codez.pureharness.core.Workspace;
+import cn.codez.pureharness.core.skills.Skill;
+import cn.codez.pureharness.core.skills.SkillRegistry;
 import cn.codez.pureharness.core.tools.CalculatorTool;
 import cn.codez.pureharness.core.tools.FsEditTool;
 import cn.codez.pureharness.core.tools.FsGlobTool;
@@ -18,6 +21,7 @@ import cn.codez.pureharness.core.tools.FsGrepTool;
 import cn.codez.pureharness.core.tools.FsReadTool;
 import cn.codez.pureharness.core.tools.FsWriteTool;
 import cn.codez.pureharness.core.tools.GetTimeTool;
+import cn.codez.pureharness.core.tools.RetryingTool;
 import cn.codez.pureharness.core.tools.RunCommandTool;
 import cn.codez.pureharness.core.tools.SubAgentTool;
 import cn.codez.pureharness.core.tools.WebFetchTool;
@@ -31,6 +35,7 @@ import cn.codez.pureharness.mcp.McpManager;
 import cn.codez.pureharness.mcp.ModelSamplingHandler;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -87,6 +92,9 @@ public final class Main {
         Scanner scanner = new Scanner(System.in);
         Approver approver = new CliApprover(scanner);
 
+        // 技能：只加载 L1 元数据；正文由模型通过 skill_view 按需加载
+        SkillRegistry skills = SkillRegistry.load(workspace.root().resolve("skills"));
+
         // MCP：工作区的 mcp.json 存在就连；一个 server 失败不影响其它工具。
         // 传 ModelSamplingHandler 让 server 能反向请求模型（仍需 server 配置 sampling: true）。
         McpManager mcp = McpManager.load(workspace.root().resolve("mcp.json"),
@@ -101,13 +109,19 @@ public final class Main {
                 .register(new FsGrepTool(workspace))
                 .register(new FsWriteTool(workspace))
                 .register(new FsEditTool(workspace))
-                .register(new WebFetchTool())
+                // 只读网络工具才套重试：抓网页再试一次等价，写文件和跑命令不等价
+                .register(new RetryingTool(new WebFetchTool()))
                 .register(new RunCommandTool(workspace))
                 // 子代理：独立上下文干活，只把结论带回来。它写文件同样要过审批
                 .register(new SubAgentTool(model, workspace, 6, SUB_PRINTER)
                         .approver(approver)
-                        .extraTools(mcp::tools));
+                        .extraTools(() -> {
+                            List<Tool> extra = new ArrayList<>(mcp.tools());
+                            extra.addAll(skills.tools());
+                            return extra;
+                        }));
 
+        skills.tools().forEach(tools::register);
         mcp.attach(tools);
         Runtime.getRuntime().addShutdownHook(new Thread(mcp::close, "pureharness-mcp-shutdown"));
 
@@ -126,12 +140,12 @@ public final class Main {
         if (!resumed) {
             session = store.newSession();
         }
-        ensureSystem(session);
+        ensureSystem(session, skills);
         bind(agent, session);
 
-        printBanner(workspace, tools, session, resumed, mcp);
+        printBanner(workspace, tools, session, resumed, mcp, skills);
 
-        new Shell(store, agent, compactor, tools, mcp, session, scanner).run();
+        new Shell(store, agent, compactor, tools, mcp, skills, session, scanner).run();
     }
 
     /**
@@ -140,12 +154,16 @@ public final class Main {
      * 老会话文件可能是更早的版本存的（没有 system），补在最前面而不是追加到末尾——
      * system 出现在历史中间，部分网关会直接 400。
      */
-    private static void ensureSystem(Session session) {
+    private static void ensureSystem(Session session, SkillRegistry skills) {
         List<Message> history = session.history();
+        String system = SYSTEM_PROMPT + skills.promptSection();
         if (history.isEmpty()) {
-            history.add(Message.system(SYSTEM_PROMPT));
+            history.add(Message.system(system));
         } else if (!Message.SYSTEM.equals(history.get(0).role())) {
-            history.add(0, Message.system(SYSTEM_PROMPT));
+            history.add(0, Message.system(system));
+        } else {
+            // 老会话也要看到新技能清单；system 是稳定前缀，只在会话加载时换一次
+            history.set(0, Message.system(system));
         }
     }
 
@@ -161,10 +179,14 @@ public final class Main {
     }
 
     private static void printBanner(Workspace workspace, ToolRegistry tools,
-                                    Session session, boolean resumed, McpManager mcp) {
+                                    Session session, boolean resumed, McpManager mcp,
+                                    SkillRegistry skills) {
         System.out.println("pureharness —— 手搓的 Agent Harness");
         System.out.println("模型：" + ModelConfig.describe());
         System.out.println("工作区：" + workspace.root());
+        System.out.println("技能：" + (skills.isEmpty()
+                ? "未加载（工作区放一个 skills/ 目录即可）"
+                : skills.size() + " 个（" + skills.root() + "，/skills 查看）"));
         System.out.println("工具：" + tools.all().stream().map(Tool::name).collect(Collectors.joining(", ")));
         System.out.println("MCP：" + (mcp.configured()
                 ? mcp.configPath() + "（/mcp 查看状态）"
@@ -287,16 +309,18 @@ public final class Main {
         private final Compactor compactor;
         private final ToolRegistry tools;
         private final McpManager mcp;
+        private final SkillRegistry skills;
         private final Scanner scanner;
         private Session session;
 
         Shell(SessionStore store, AgentLoop agent, Compactor compactor, ToolRegistry tools,
-              McpManager mcp, Session session, Scanner scanner) {
+              McpManager mcp, SkillRegistry skills, Session session, Scanner scanner) {
             this.store = store;
             this.agent = agent;
             this.compactor = compactor;
             this.tools = tools;
             this.mcp = mcp;
+            this.skills = skills;
             this.session = session;
             this.scanner = scanner;
         }
@@ -346,6 +370,8 @@ public final class Main {
                 case "/use" -> use(parts);
                 case "/mode" -> mode(parts);
                 case "/mcp" -> mcp();
+                case "/skills" -> skills();
+                case "/context" -> context();
                 case "/trace" -> trace(parts);
                 default -> System.out.println("  不认识的命令：" + parts[0] + "。输入 /help 看看有哪些");
             }
@@ -354,7 +380,7 @@ public final class Main {
         private void newSession() {
             save();   // 切走之前先存，否则当前这段只活在内存里
             Session created = store.newSession();
-            ensureSystem(created);
+            ensureSystem(created, skills);
             bind(agent, created);
             session = created;
             // 立刻落盘：这样 /sessions 里能看见它，下次启动 latest() 也能找到它
@@ -417,7 +443,7 @@ public final class Main {
                 return;
             }
             save();   // 先存当前会话，再切
-            ensureSystem(target);
+            ensureSystem(target, skills);
             bind(agent, target);
             session = target;
             System.out.println("  已切换到会话 " + target.id()
@@ -468,6 +494,38 @@ public final class Main {
             }
         }
 
+        /** /context —— 按资产类别拆上下文 token。 */
+        private void context() {
+            ContextReport report = ContextReport.of(
+                    agent.history(),
+                    tools.schemas(),
+                    skills.promptSection(),
+                    agent.lastUsage(),
+                    ModelConfig.contextWindow(),
+                    ModelConfig.compactThreshold());
+            System.out.println(report.render());
+        }
+
+        /** /skills —— 查看 L1 清单（不加载正文）。 */
+        private void skills() {
+            System.out.println("  技能目录：" + (skills.root() == null ? "未配置" : skills.root()));
+            if (skills.isEmpty()) {
+                System.out.println("  没有加载技能。工作区放一个 skills/<name>/SKILL.md 即可。");
+                return;
+            }
+            System.out.println("  已加载 " + skills.size() + " 个（只显示 L1 元数据，正文由模型按需加载）：");
+            for (Skill skill : skills.list()) {
+                System.out.println("  - " + skill.name() + "：" + skill.description());
+                if (!skill.triggers().isEmpty()) {
+                    System.out.println("      触发：" + String.join("、", skill.triggers()));
+                }
+                int files = skills.files(skill).size();
+                if (files > 0) {
+                    System.out.println("      附件：" + files + " 个");
+                }
+            }
+        }
+
         private void help() {
             System.out.println("  命令：");
             System.out.println("    /new            新建会话并切换（当前会话会先保存）");
@@ -477,6 +535,8 @@ public final class Main {
             System.out.println("    /use <id>       切换到指定会话");
             System.out.println("    /mode [档位]    查看或切换审批档位");
             System.out.println("    /mcp            查看 MCP server / 工具状态");
+            System.out.println("    /skills         查看已加载的技能（L1 清单）");
+            System.out.println("    /context        查看上下文 token 拆解");
             System.out.println("    /trace on|off   开关报文观察（原始 JSON 打到 stderr）");
             System.out.println("    /help           显示这份帮助");
             System.out.println("    exit / quit     退出");

@@ -33,6 +33,9 @@ public final class ModelConfig {
     public static final String DEFAULT_BASE_URL = "https://api.deepseek.com/v1";
     public static final String DEFAULT_MODEL = "deepseek-chat";
 
+    /** 查不到模型信息时的兜底窗口。 */
+    public static final int DEFAULT_CONTEXT_WINDOW = 128000;
+
     private static final String PROPERTIES_FILE = "application.properties";
 
     /** 配置文件只读一次。 */
@@ -53,14 +56,56 @@ public final class ModelConfig {
         return get("model", "PUREHARNESS_MODEL", DEFAULT_MODEL);
     }
 
-    /** 历史超过多少估算 token 就压缩。默认 32000。 */
+    /**
+     * 历史超过多少估算 token 就压缩。
+     * <p>
+     * 显式配置优先；没配时按模型窗口的 80% 计算，最少 32000。
+     * 这样 128K 模型在 ~102K 压缩，1M 模型在 ~839K 才压缩——不会出现
+     * “模型能装 1M，应用却在 32K 就把上下文洗了”的错位。
+     */
     public static int compactThreshold() {
-        return integer("compact-threshold", "PUREHARNESS_COMPACT_THRESHOLD", 32000);
+        String explicit = get("compact-threshold", "PUREHARNESS_COMPACT_THRESHOLD", null);
+        if (!isBlank(explicit)) {
+            try {
+                return Integer.parseInt(explicit.strip());
+            } catch (NumberFormatException ignored) {
+                // 配置写坏了就按模型窗口推
+            }
+        }
+        return Math.max(32000, (int) (contextWindow() * 0.8));
     }
 
     /** 压缩时保留最近几条原文。默认 6。 */
     public static int compactKeepRecent() {
         return integer("compact-keep", "PUREHARNESS_COMPACT_KEEP", 6);
+    }
+
+    /**
+     * 模型上下文窗口容量，用于 /context 的占比和剩余空间。
+     * <p>
+     * 优先级：显式配置 {@code pureharness.context-window} → 网关 {@code /v1/models}
+     * 返回的 {@code context_length} → 默认 128K。
+     * <p>
+     * 它和 {@link #compactThreshold()} 是两回事：窗口是模型能力，阈值是我们
+     * 主动压缩的位置。窗口按模型自动查，阈值按窗口比例算。
+     */
+    public static int contextWindow() {
+        String explicit = get("context-window", "PUREHARNESS_CONTEXT_WINDOW", null);
+        if (!isBlank(explicit)) {
+            try {
+                int value = Integer.parseInt(explicit.strip());
+                if (value > 0) {
+                    return value;
+                }
+            } catch (NumberFormatException ignored) {
+                // 配置写坏了就继续自动探测
+            }
+        }
+        // Mock / 未配置模式不发网络请求，直接回退默认值
+        int detected = isConfigured()
+                ? ModelCatalog.contextLength(baseUrl(), apiKey(), model())
+                : 0;
+        return detected > 0 ? detected : DEFAULT_CONTEXT_WINDOW;
     }
 
     /**

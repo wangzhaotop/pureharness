@@ -61,7 +61,13 @@ public final class McpManager implements AutoCloseable {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final Pattern ENV = Pattern.compile("\\$\\{([A-Za-z_][A-Za-z0-9_]*)}");
 
-    private final Path configPath;
+    /**
+     * 要读的配置文件，按优先级从低到高。
+     * <p>
+     * Web 端传 {@code [全局 mcp.json, 项目 mcp.json]}：先读全局，再用项目覆盖同名 server。
+     * CLI 只传一个，行为和以前完全一样。
+     */
+    private final List<Path> configPaths;
     private final McpSamplingHandler sampling;
     private final Map<String, ServerState> servers = new LinkedHashMap<>();
     private final Map<ToolRegistry, Set<String>> attached =
@@ -69,8 +75,13 @@ public final class McpManager implements AutoCloseable {
     private final AtomicInteger notificationCount = new AtomicInteger();
     private boolean configFound;
 
-    private McpManager(Path configPath, McpSamplingHandler sampling) {
-        this.configPath = configPath.toAbsolutePath().normalize();
+    private McpManager(List<Path> configPaths, McpSamplingHandler sampling) {
+        this.configPaths = configPaths == null
+                ? List.of()
+                : configPaths.stream()
+                        .filter(path -> path != null)
+                        .map(path -> path.toAbsolutePath().normalize())
+                        .toList();
         this.sampling = sampling;
     }
 
@@ -81,14 +92,25 @@ public final class McpManager implements AutoCloseable {
 
     /** 读配置并连接。配置文件不存在时返回一个空管理器，不报错。 */
     public static McpManager load(Path configPath, McpSamplingHandler sampling) {
-        McpManager manager = new McpManager(configPath, sampling);
+        return loadAll(configPath == null ? List.of() : List.of(configPath), sampling);
+    }
+
+    /** 多配置文件：按顺序读，后面的覆盖前面的同名 server。 */
+    public static McpManager loadAll(List<Path> configPaths, McpSamplingHandler sampling) {
+        McpManager manager = new McpManager(configPaths, sampling);
         manager.readConfig();
         manager.connectAll();
         return manager;
     }
 
+    /** 主配置文件（项目优先，没有就是全局）。UI 展示用。 */
     public Path configPath() {
-        return configPath;
+        return configPaths.isEmpty() ? null : configPaths.get(configPaths.size() - 1);
+    }
+
+    /** 全部配置文件，按优先级从低到高。 */
+    public List<Path> configPaths() {
+        return configPaths;
     }
 
     public boolean configured() {
@@ -132,13 +154,16 @@ public final class McpManager implements AutoCloseable {
     public synchronized Map<String, Object> status() {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("configured", configFound);
-        out.put("configPath", configPath.toString());
+        out.put("configPath", configPath() == null ? "" : configPath().toString());
+        out.put("configPaths", configPaths.stream().map(Path::toString).toList());
         out.put("notificationCount", notificationCount.get());
         List<Map<String, Object>> list = new ArrayList<>();
         for (ServerState state : servers.values()) {
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("name", state.config.name());
             item.put("transport", state.config.isHttp() ? "http" : "stdio");
+            item.put("source", state.source);
+            item.put("scope", state.global ? "global" : "project");
             item.put("toolLoading", state.config.toolLoading());
             item.put("sampling", state.config.sampling());
             item.put("oauth", state.config.oauth() != null);
@@ -169,12 +194,80 @@ public final class McpManager implements AutoCloseable {
         attached.clear();
     }
 
+    /**
+     * 重读 {@code mcp.json} 并重连所有 server。
+     * <p>
+     * 用户改完配置不想重启进程时走这条路（Web 端 {@code POST /api/mcp/reload}）。
+     * 顺序很重要：<b>先关旧 client，再清状态，最后重读</b>——
+     * 反过来的话，{@link #readConfig()} 会往还挂着旧连接的 map 里塞新条目，
+     * 子进程就漏了。
+     * <p>
+     * <b>attach 过的注册表会失效</b>：旧工具对象绑的是已经关掉的 client，
+     * 再调只会报"连接已关闭"。这里不清 attached（那是弱引用，让它们自然回收），
+     * 但把工具摘干净，避免注册表里留着一堆死工具。调用方（{@code WebServer}）
+     * 负责丢掉缓存的 runtime，重建时 {@link #attach(ToolRegistry)} 会重新投影。
+     * <p>
+     * 配置坏掉不抛异常：{@link #readConfig()} 只打日志，最坏情况是零个 server——
+     * 相当于"这个项目暂时没有 MCP"，本地工具照常工作。
+     */
+    public synchronized void reload() {
+        // 1. 关掉现有连接（可能是子进程，必须显式 close）
+        for (ServerState state : servers.values()) {
+            if (state.client != null) {
+                try {
+                    state.client.close();
+                } catch (RuntimeException e) {
+                    System.err.println("[mcp] 关闭 " + state.config.name() + " 失败：" + e.getMessage());
+                }
+                state.client = null;
+            }
+            state.connected = false;
+        }
+        // 2. 把旧工具从挂过的注册表里摘掉，免得它们继续被模型看到
+        detachAll();
+        servers.clear();
+        configFound = false;
+        notificationCount.set(0);
+        // 3. 重新读配置、重新连
+        readConfig();
+        connectAll();
+    }
+
+    /** 从所有挂过的注册表里摘掉 MCP 工具；注册表本身留着（本地工具还要用）。 */
+    private void detachAll() {
+        synchronized (attached) {
+            for (Map.Entry<ToolRegistry, Set<String>> entry : attached.entrySet()) {
+                ToolRegistry registry = entry.getKey();
+                if (registry == null) {
+                    continue;
+                }
+                for (String name : entry.getValue()) {
+                    registry.remove(name);
+                }
+                entry.getValue().clear();
+            }
+        }
+    }
+
     // ============================================================
     // 配置
     // ============================================================
 
     private void readConfig() {
-        if (!Files.exists(configPath)) {
+        for (Path configPath : configPaths) {
+            readConfig(configPath);
+        }
+    }
+
+    /**
+     * 读一个配置文件并合并进 {@link #servers}。
+     * <p>
+     * 同名 server 后读到的直接覆盖先读到的——这就是\"项目覆盖全局\"的实现。
+     * 覆盖只换配置对象，旧 client 由 {@link #reload()} 负责关；
+     * 首次 load 时还没有 client，直接 put 即可。
+     */
+    private void readConfig(Path configPath) {
+        if (configPath == null || !Files.exists(configPath)) {
             return;
         }
         configFound = true;
@@ -191,8 +284,14 @@ public final class McpManager implements AutoCloseable {
                 try {
                     McpServerConfig config = parse(entry.getKey(), entry.getValue());
                     if (config.enabled()) {
-                        servers.put(config.name(), new ServerState(config));
+                        ServerState state = new ServerState(config);
+                        // 记下来源：UI 要区分"全局配的"和"这个项目配的"
+                        state.source = configPath.toString();
+                        state.global = !configPath.equals(configPaths.get(configPaths.size() - 1));
+                        servers.put(config.name(), state);
                     } else {
+                        // 禁用也是一种覆盖：全局开了某个 server，项目可以显式关掉它
+                        servers.remove(config.name());
                         System.err.println("[mcp] " + config.name() + " 已禁用，跳过");
                     }
                 } catch (Exception e) {
@@ -200,7 +299,7 @@ public final class McpManager implements AutoCloseable {
                 }
             }
         } catch (IOException e) {
-            System.err.println("[mcp] 读配置失败：" + e.getMessage());
+            System.err.println("[mcp] 读配置失败：" + configPath + "：" + e.getMessage());
         }
     }
 
@@ -626,6 +725,12 @@ public final class McpManager implements AutoCloseable {
         List<McpClient.PromptInfo> prompts = List.of();
         boolean connected;
         String error = "";
+
+        /** 这个 server 是从哪个配置文件读出来的，UI 展示来源用。 */
+        String source = "";
+
+        /** 是否来自全局配置（{@code ~/.pureharness/mcp.json}）而不是项目配置。 */
+        boolean global;
 
         ServerState(McpServerConfig config) {
             this.config = config;

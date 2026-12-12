@@ -49,6 +49,9 @@ public final class SessionCheck {
         try {
             roundTrip(root);
             listing(root);
+            titleAndPin(root);
+            projectField(root);
+            projectFilter(root);
             truncate();
             loopFallback();
         } finally {
@@ -156,10 +159,241 @@ public final class SessionCheck {
         check("目录不存在时 list() 是空表", empty.list().isEmpty());
     }
 
-    // ========== ③ truncate 的切点 ==========
+    // ========== ③ 标题 / 置顶 落盘 + 旧文件兼容 ==========
+    private static void titleAndPin(Path root) {
+        System.out.println();
+        System.out.println("③ title / pinned：落盘往返 + 旧文件兼容");
+        SessionStore store = new SessionStore(root);
+
+        // 命名 + 置顶，存了再读，字段要原样回来
+        Session named = new Session("20200102-101010", 1_577_836_800_000L);
+        named.history().add(Message.user("给这个会话起个名"));
+        named.setTitle("  我的会话标题  ");   // 前后空白应被 trim
+        named.setPinned(true);
+        store.save(named);
+
+        Session loaded = store.load(named.id());
+        check("title 落盘读回一致（已 trim）", "我的会话标题".equals(loaded.title()));
+        check("pinned 落盘读回为 true", loaded.pinned());
+
+        // 未命名 / 未置顶：文件里不应出现这两个字段
+        Session plain = new Session("20200102-111111", 1_577_836_800_000L);
+        plain.history().add(Message.user("普通会话"));
+        store.save(plain);
+
+        String plainJson;
+        try {
+            plainJson = Files.readString(root.resolve(plain.id() + ".json"));
+        } catch (IOException e) {
+            throw new RuntimeException(e);
+        }
+        check("未命名不写 title 字段", !plainJson.contains("\"title\""));
+        check("未置顶不写 pinned 字段", !plainJson.contains("\"pinned\""));
+
+        Session plainLoaded = store.load(plain.id());
+        check("未命名 title 读回为 null", plainLoaded.title() == null);
+        check("未置顶 pinned 读回为 false", !plainLoaded.pinned());
+
+        // 置顶优先：置顶的老会话要排在未置顶的新会话前面（updatedAt 更大也没用）
+        List<Session> all = store.list();
+        System.out.println("   列表首个：" + all.get(0).id() + "（置顶=" + all.get(0).pinned() + "）");
+        check("置顶会话排在未置顶之前", named.id().equals(all.get(0).id()));
+
+        // 旧文件：完全没有 title / pinned 字段，应回落到 null / false
+        String oldId = "20200102-121212";
+        String oldJson = "{\"id\":\"" + oldId + "\",\"createdAt\":1577836800000,"
+                + "\"messages\":[{\"role\":\"user\",\"content\":\"旧会话\"}]}";
+        try {
+            Files.writeString(root.resolve(oldId + ".json"), oldJson);
+        } catch (IOException e) {
+            throw new RuntimeException(e);
+        }
+        Session old = store.load(oldId);
+        check("旧文件 title 默认 null", old.title() == null);
+        check("旧文件 pinned 默认 false", !old.pinned());
+        check("旧文件消息照常读出来", old.history().size() == 1);
+
+        // setTitle(null) 清空回未命名
+        loaded.setTitle(null);
+        check("setTitle(null) 清空为未命名", loaded.title() == null);
+        loaded.setTitle("   ");
+        check("setTitle 全空白归一化为 null", loaded.title() == null);
+    }
+
+    // ========== ④ projectId：三态落盘往返 + 旧文件兼容 ==========
+    private static void projectField(Path root) {
+        System.out.println();
+        System.out.println("④ projectId：默认项目 / 具体项目 / 无项目，三态都要往返");
+        SessionStore store = new SessionStore(root);
+
+        // 新会话默认属于 default——不写字段，跟老文件长得一样
+        Session fresh = new Session("20200103-090000", 1_577_836_800_000L);
+        check("新会话 projectId 默认是 default", Project.DEFAULT_ID.equals(fresh.projectId()));
+        fresh.history().add(Message.user("默认项目的会话"));
+        store.save(fresh);
+
+        String freshJson;
+        try {
+            freshJson = Files.readString(root.resolve(fresh.id() + ".json"));
+        } catch (IOException e) {
+            throw new RuntimeException(e);
+        }
+        check("默认项目不写 projectId 字段", !freshJson.contains("\"projectId\""));
+
+        // 指定项目：字段要落盘，读回来还是它
+        Session scoped = new Session("20200103-091500", 1_577_836_800_000L);
+        scoped.setProjectId("p_20261213-101500-abcd");
+        scoped.history().add(Message.user("属于第二个项目"));
+        store.save(scoped);
+
+        Session loaded = store.load(scoped.id());
+        System.out.println("   读回 projectId：" + loaded.projectId());
+        check("projectId 落盘读回一致",
+                "p_20261213-101500-abcd".equals(loaded.projectId()));
+
+        // null / 空白 = 无项目的通用对话（侧边栏"对话"区），不再回落到 default
+        scoped.setProjectId(null);
+        check("setProjectId(null) 得到无项目会话", scoped.projectId() == null);
+        scoped.setProjectId("   ");
+        check("setProjectId 全空白也是无项目", scoped.projectId() == null);
+        scoped.setProjectId("  p_trimmed  ");
+        check("setProjectId 会 trim", "p_trimmed".equals(scoped.projectId()));
+
+        // ---- 无项目会话的落盘往返：null 必须能熬过一次存盘 ----
+        Session chat = new Session("20200103-093000", 1_577_836_800_000L);
+        chat.setProjectId(null);
+        chat.history().add(Message.user("随口聊两句，不属于任何项目"));
+        store.save(chat);
+
+        Session chatLoaded = store.load(chat.id());
+        System.out.println("   无项目会话读回 projectId：" + chatLoaded.projectId());
+        check("无项目会话落盘后读回仍是 null", chatLoaded.projectId() == null);
+        check("无项目会话的消息没丢", chatLoaded.history().size() == 1);
+
+        String chatJson;
+        try {
+            chatJson = Files.readString(root.resolve(chat.id() + ".json"));
+        } catch (IOException e) {
+            throw new RuntimeException(e);
+        }
+        // 字段必须存在且为空串：缺失代表"老文件=默认项目"，空串才是"无项目"
+        check("无项目会话写了 projectId 字段", chatJson.contains("\"projectId\""));
+        check("无项目会话的 projectId 是空串", chatJson.contains("\"projectId\" : \"\"")
+                || chatJson.contains("\"projectId\":\"\""));
+
+        // 旧文件（没有 projectId 字段）→ default，绝不能因为"读到 null"就变成无项目
+        String oldId = "20200103-092000";
+        String oldJson = "{\"id\":\"" + oldId + "\",\"createdAt\":1577836800000,"
+                + "\"messages\":[{\"role\":\"user\",\"content\":\"升级前的会话\"}]}";
+        try {
+            Files.writeString(root.resolve(oldId + ".json"), oldJson);
+        } catch (IOException e) {
+            throw new RuntimeException(e);
+        }
+        Session old = store.load(oldId);
+        check("旧文件缺 projectId 字段 → default", Project.DEFAULT_ID.equals(old.projectId()));
+        check("旧文件消息照常读出来", old.history().size() == 1);
+
+        // 手写的空串字段 → 无项目（和"字段缺失"必须区分开）
+        String blankId = "20200103-094500";
+        String blankJson = "{\"id\":\"" + blankId + "\",\"createdAt\":1577836800000,"
+                + "\"projectId\":\"\","
+                + "\"messages\":[{\"role\":\"user\",\"content\":\"无项目\"}]}";
+        try {
+            Files.writeString(root.resolve(blankId + ".json"), blankJson);
+        } catch (IOException e) {
+            throw new RuntimeException(e);
+        }
+        check("projectId 为空串 → 无项目", store.load(blankId).projectId() == null);
+    }
+
+    // ========== ⑤ list(projectId) / listAll()：过滤与全量 ==========
+    private static void projectFilter(Path root) {
+        System.out.println();
+        System.out.println("⑤ list(projectId) / listAll()：过滤、全量、无项目会话");
+        Path dir = root.getParent().resolve("sessions-by-project");
+        SessionStore store = new SessionStore(dir);
+
+        Session inDefault = store.newSession();
+        inDefault.setProjectId(Project.DEFAULT_ID);
+        inDefault.history().add(Message.user("默认项目的第一个会话"));
+        store.save(inDefault);
+
+        Session inOther = store.newSession();
+        inOther.setProjectId("p_other");
+        inOther.history().add(Message.user("另一个项目的会话"));
+        sleep(20);
+        store.save(inOther);
+
+        Session otherToo = new Session("20200104-101010", 1_577_836_800_000L);
+        otherToo.setProjectId("p_other");
+        otherToo.history().add(Message.user("另一个项目的第二个会话"));
+        store.save(otherToo);
+
+        List<Session> defaultOnly = store.list(Project.DEFAULT_ID);
+        List<Session> otherOnly = store.list("p_other");
+        List<Session> none = store.list("p_missing");
+        List<Session> all = store.list();
+
+        System.out.println("   全量 " + all.size() + " / default " + defaultOnly.size()
+                + " / p_other " + otherOnly.size() + " / p_missing " + none.size());
+
+        check("全量 list() 仍是 3 个", all.size() == 3);
+        check("default 项目只有 1 个", defaultOnly.size() == 1);
+        check("过滤出来的是同一个会话", inDefault.id().equals(defaultOnly.get(0).id()));
+        check("p_other 项目有 2 个", otherOnly.size() == 2);
+        check("p_other 里没有默认项目的会话",
+                otherOnly.stream().noneMatch(s -> s.id().equals(inDefault.id())));
+        check("不存在的项目返回空表", none.isEmpty());
+        check("过滤结果也按 updatedAt 倒序",
+                otherOnly.get(0).updatedAt() >= otherOnly.get(1).updatedAt());
+
+        // null / 空白当 default 处理：WebServer 拿到的 activeProjectId 理论上不会 null，
+        // 但少一层空指针总归是好事
+        check("list(null) 等同 default", store.list(null).size() == 1);
+        check("list(\"  \") 等同 default", store.list("   ").size() == 1);
+
+        // ---- listAll()：全都要，含无项目会话 ----
+        Session chat = store.newSession();
+        chat.setProjectId(null);
+        chat.history().add(Message.user("不属于任何项目的通用对话"));
+        store.save(chat);
+
+        List<Session> withChat = store.listAll();
+        System.out.println("   加了无项目会话后 listAll() = " + withChat.size()
+                + " / list() = " + store.list().size()
+                + " / default = " + store.list(Project.DEFAULT_ID).size());
+        check("listAll() 包含无项目会话", withChat.size() == 4);
+        check("listAll() 里能找到那个无项目会话",
+                withChat.stream().anyMatch(s -> s.id().equals(chat.id())));
+        check("listAll() 与 list() 条数一致", withChat.size() == store.list().size());
+        check("无项目会话不在 default 的列表里",
+                store.list(Project.DEFAULT_ID).stream().noneMatch(s -> s.id().equals(chat.id())));
+        check("无项目会话不在 p_other 的列表里",
+                store.list("p_other").stream().noneMatch(s -> s.id().equals(chat.id())));
+
+        // 排序规则不变：pinned 优先 + updatedAt 倒序
+        chat.setPinned(true);
+        store.save(chat);
+        List<Session> pinnedFirst = store.listAll();
+        check("无项目会话置顶后排在 listAll() 最前",
+                chat.id().equals(pinnedFirst.get(0).id()));
+
+        List<Session> sorted = new ArrayList<>(store.listAll());
+        sorted.removeIf(Session::pinned);
+        boolean descending = true;
+        for (int i = 1; i < sorted.size(); i++) {
+            if (sorted.get(i - 1).updatedAt() < sorted.get(i).updatedAt()) {
+                descending = false;
+            }
+        }
+        check("listAll() 非置顶部分仍按 updatedAt 倒序", descending);
+    }
+
+    // ========== ⑥ truncate 的切点 ==========
     private static void truncate() {
         System.out.println();
-        System.out.println("③ truncate()：切点不落在 tool 消息上");
+        System.out.println("⑥ truncate()：切点不落在 tool 消息上");
         List<Message> history = new ArrayList<>();
         history.add(Message.system("你是助手"));
         history.add(Message.user("查一下代码行数"));
@@ -206,10 +440,10 @@ public final class SessionCheck {
                 compactor.truncate(shortHistory).size() == shortHistory.size());
     }
 
-    // ========== ④ 连续压缩失败 → 硬截断 ==========
+    // ========== ⑦ 连续压缩失败 → 硬截断 ==========
     private static void loopFallback() {
         System.out.println();
-        System.out.println("④ AgentLoop：连续 3 次压缩失败后强制截断");
+        System.out.println("⑦ AgentLoop：连续 3 次压缩失败后强制截断");
 
         MockChatModel scripted = new MockChatModel();
         for (int i = 0; i < 5; i++) {

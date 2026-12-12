@@ -7,6 +7,14 @@ pureharness.base-url=http://127.0.0.1:3425/v1
 pureharness.api-key=
 pureharness.model=codearts/deepseek-v4.1-flash-1017
 
+# 上下文窗口：不填时自动读网关 /v1/models 的 context_length，查不到才用 128000。
+# 如果你的网关不返回这个字段，再手动指定（例如 1M 模型）：
+# pureharness.context-window=1048576
+#
+# 压缩阈值：不填时按窗口的 80% 计算（1M 模型约 839K 才压缩）。
+# 想保守一点可以手动调低：
+# pureharness.compact-threshold=200000
+
 # ---------- 方式二：直连云端 ----------
 # pureharness.base-url=https://api.deepseek.com/v1
 # pureharness.api-key=sk-xxxxxxxxxxxxxxxx

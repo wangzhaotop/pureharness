@@ -1,14 +1,21 @@
 import { Activity } from "lucide-react";
-import type { AssistantTurn, McpStatus } from "../types";
+import type { AssistantTurn, McpStatus, TodoItem } from "../types";
 import { formatClock, formatElapsed, summarizeTool } from "../lib";
+import { TodoPanel } from "./TodoPanel";
 
 interface SignalPanelProps {
   tokenEstimate: number;
+  contextWindow: number;
   threshold: number;
   sessionId: string | null;
   activeTurn: AssistantTurn | null;
   now: number;
   mcp: McpStatus | null;
+  onThresholdChange: (percent: number) => void;
+  /** 当前会话的计划，由 App 轮询后传进来 */
+  todos?: TodoItem[];
+  todosLoading?: boolean;
+  todosError?: string | null;
 }
 
 function EventRow({
@@ -31,8 +38,35 @@ function EventRow({
   );
 }
 
-export function SignalPanel({ tokenEstimate, threshold, sessionId, activeTurn, now, mcp }: SignalPanelProps) {
-  const percent = threshold > 0 ? Math.min(100, Math.round((tokenEstimate / threshold) * 100)) : 0;
+const THRESHOLD_OPTIONS = [50, 60, 70, 75, 80, 85, 90];
+
+export function SignalPanel({
+  tokenEstimate,
+  contextWindow,
+  threshold,
+  sessionId,
+  activeTurn,
+  now,
+  mcp,
+  onThresholdChange,
+  todos = [],
+  todosLoading = false,
+  todosError = null,
+}: SignalPanelProps) {
+  const percent = contextWindow > 0
+    ? Math.min(100, (tokenEstimate / contextWindow) * 100)
+    : 0;
+  const percentLabel = percent <= 0
+    ? "0%"
+    : percent < 1
+      ? `${percent.toFixed(1)}%`
+      : `${Math.round(percent)}%`;
+  const thresholdPercent = contextWindow > 0
+    ? Math.max(1, Math.round((threshold / contextWindow) * 100))
+    : 80;
+  const thresholdOptions = THRESHOLD_OPTIONS.includes(thresholdPercent)
+    ? THRESHOLD_OPTIONS
+    : [...THRESHOLD_OPTIONS, thresholdPercent].sort((a, b) => a - b);
   const live = activeTurn?.status === "streaming" || activeTurn?.status === "waiting";
   const waiting = activeTurn?.status === "waiting";
   const elapsed = activeTurn?.startedAt ? now - activeTurn.startedAt : 0;
@@ -56,7 +90,7 @@ export function SignalPanel({ tokenEstimate, threshold, sessionId, activeTurn, n
             }}
           >
             <div className="token-ring-inner">
-              <strong>{percent}%</strong>
+              <strong>{percentLabel}</strong>
               <span className="mono">context</span>
             </div>
           </div>
@@ -77,10 +111,23 @@ export function SignalPanel({ tokenEstimate, threshold, sessionId, activeTurn, n
           </div>
         </div>
 
-        <div className="signal-token-line">
-          <span className="muted">上下文估算</span>
-          <span className="mono">
-            {Math.round(tokenEstimate).toLocaleString("en-US")} / {Math.round(threshold).toLocaleString("en-US")}
+        {/* 计划：状态区下方，按 进行中 / 待办 / 已完成 分段 */}
+        <TodoPanel todos={todos} loading={todosLoading} error={todosError} />
+
+        <div className="signal-threshold-row">
+          <span className="muted">自动压缩</span>
+          <span className="signal-threshold-control">
+            <select
+              className="threshold-select"
+              value={thresholdPercent}
+              onChange={(event) => onThresholdChange(Number(event.target.value))}
+              title={`当前阈值 ${Math.round(threshold).toLocaleString("en-US")} tokens`}
+            >
+              {thresholdOptions.map((option) => (
+                <option key={option} value={option}>{option}%</option>
+              ))}
+            </select>
+            <span className="muted">达到时压缩</span>
           </span>
         </div>
 
@@ -174,7 +221,7 @@ export function SignalPanel({ tokenEstimate, threshold, sessionId, activeTurn, n
       </div>
 
       <div className="signal-foot">
-        <span>压缩阈值 {Math.round(threshold).toLocaleString("en-US")} · 保留最近 6 条</span>
+        <span>压缩阈值 {thresholdPercent}% · {Math.round(threshold).toLocaleString("en-US")} tokens</span>
         <span className="mono">{sessionId ?? "no session"}</span>
       </div>
     </aside>

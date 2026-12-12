@@ -43,7 +43,40 @@ public final class Session {
      */
     private long updatedAt;
 
+    /**
+     * 用户起的名字；{@code null} 表示没命名。
+     * <p>
+     * 没命名时 {@code /sessions} 不显示空白，而是回落到"取第一条 user 消息前 32 字"的
+     * 自动摘要——所以这里允许为 null，而不是塞个默认串。
+     */
+    private String title;
+
+    /** 是否置顶。置顶的会话在列表里排最前，跟 updatedAt 无关。 */
+    private boolean pinned;
+
+    /**
+     * 所属项目 id；{@code null} 表示"不属于任何项目"的通用对话。
+     * <p>
+     * 老文件里没有这个字段，读回来一律算 {@link Project#DEFAULT_ID}——
+     * 升级前所有会话都属于"启动目录"那一个项目，正好对上。
+     * <p>
+     * <b>null 是合法的</b>：侧边栏把会话分成"项目里的"和"对话区"两摞，
+     * 后者就是没有项目的会话。它们不会出现在任何 {@code store.list(projectId)} 里，
+     * 只由 {@link SessionStore#listAll()} 统一捞出来。
+     */
+    private String projectId = Project.DEFAULT_ID;
+
     private final List<Message> history = new ArrayList<>();
+
+    /**
+     * 计划清单，模型用 {@code todo} 工具维护。
+     * <p>
+     * <b>和 history 一样是活引用</b>：{@code TodoTool} 直接替换这个 list 的内容，
+     * 存盘时读的就是它。做成不可变副本的话，工具改了清单、存盘却还是旧的。
+     * <p>
+     * 老会话文件里没有这个字段，读回来就是空表——没有计划本来也是合法状态。
+     */
+    private final List<TodoItem> todos = new ArrayList<>();
 
     public Session(String id, long createdAt) {
         this(id, createdAt, List.of());
@@ -84,9 +117,88 @@ public final class Session {
         return updatedAt;
     }
 
+    /** 用户起的名字；没命名返回 {@code null}。 */
+    public String title() {
+        return title;
+    }
+
+    /**
+     * 设置标题。前后空白会被 trim，空串归一化成 {@code null}（等同"未命名"）。
+     */
+    public void setTitle(String title) {
+        if (title == null) {
+            this.title = null;
+            return;
+        }
+        String trimmed = title.strip();
+        this.title = trimmed.isEmpty() ? null : trimmed;
+    }
+
+    public boolean pinned() {
+        return pinned;
+    }
+
+    public void setPinned(boolean pinned) {
+        this.pinned = pinned;
+    }
+
+    /**
+     * 所属项目 id；{@code null} 表示这是一条"通用对话"，不属于任何项目。
+     * <p>
+     * 老会话永远是具体值（{@link Project#DEFAULT_ID}），只有显式创建的无项目会话才是 null。
+     */
+    public String projectId() {
+        return projectId;
+    }
+
+    /**
+     * 设置所属项目。
+     * <p>
+     * 传 null / 空白 → {@code null}，即"不属于任何项目"，会话落到侧边栏的"对话"区。
+     * 这是 Codex 式项目空间的核心：用户随手聊两句时不该被强迫先挑一个项目。
+     * <p>
+     * <b>注意和"字段缺失"的区别</b>：磁盘上没写 {@code projectId} 的老文件是"默认项目"，
+     * 而写进去的空串是"无项目"。两者的判定在 {@link SessionStore} 里分开处理。
+     */
+    public void setProjectId(String projectId) {
+        if (projectId == null || projectId.isBlank()) {
+            this.projectId = null;
+            return;
+        }
+        this.projectId = projectId.strip();
+    }
+
     /** 活引用，直接往里 add 就是改历史。 */
     public List<Message> history() {
         return history;
+    }
+
+    /**
+     * 计划清单，活引用。
+     * <p>
+     * 读的时候别假设线程安全：{@code TodoTool} 在一个 run 里改它，
+     * Web 端可能在另一个线程读 {@code /api/sessions/{id}/todos}。
+     * 调用方自己拷贝一份再遍历（{@code List.copyOf}）。
+     */
+    public List<TodoItem> todos() {
+        return todos;
+    }
+
+    /**
+     * 整体替换计划清单。
+     * <p>
+     * 用 {@code clear()+addAll} 而不是换 list 对象：{@link #todos()} 已经把引用
+     * 交出去了（{@code TodoTool} 拿着它），换对象会让工具里的引用变成孤儿。
+     */
+    public void setTodos(List<TodoItem> next) {
+        todos.clear();
+        if (next != null) {
+            for (TodoItem item : next) {
+                if (item != null && !item.text().isBlank()) {
+                    todos.add(item);
+                }
+            }
+        }
     }
 
     /** 标记"刚动过"。存盘和加载时都要更新，否则 {@code /sessions} 的排序会错。 */
