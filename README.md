@@ -7,12 +7,55 @@
 **不引用任何 LLM 官方 SDK**，从 `java.net.http.HttpClient` 开始写，把"一次对话"拆到字节级别看清。
 
 ```
-65 个类 · 9979 行主代码 · 3950 行自检 · 零 LLM 依赖
+73 个类 · 12737 行主代码 · 6520 行自检 · 零 LLM 依赖
 ```
 
-13 个内置工具：查时间、四则运算、读文件、找文件、搜内容、写文件、精确替换、抓网页、跑只读命令、派子代理调研，以及 `skills_list` / `skill_view` / `skill_read` 三个技能加载器。
+13 个内置工具：查时间、四则运算、读文件、找文件、搜内容、写文件、精确替换、抓网页、跑只读命令、派子代理调研、维护计划清单，以及 `skills_list` / `skill_view` / `skill_read` 三个技能加载器。
 另外支持 **MCP**：工作区放一个 `mcp.json`，就能把外部系统的工具/资源/提示词接进来（stdio + Streamable HTTP）。
 写文件、跑命令、抓网页要你点头、会话落盘、超阈值自动压缩上下文、报文全程可见。
+还带一个完整的 **Web 工作台**：项目空间、会话管理、技能面板、MCP 管理、计划清单、token 用量统计。
+
+---
+
+## 如果你正在学 Agent，这个项目是给你写的
+
+市面上讲 Agent 的文章大多停在"调个 API、写个 while 循环"。真上手你就会发现，卡住你的从来不是那个循环，而是这些没人细说的地方：
+
+- 模型明明调了工具，下一轮却报 `tool_call_id` 找不到
+- 流式返回的 `tool_calls` 是碎的，拼错了就变成两个半截调用
+- 上下文突然被压掉一半，模型开始"失忆"
+- 加了个新工具，模型就是不用，或者用错参数
+
+这些坑**光看文档看不明白**，因为报文被 SDK 藏起来了。这个项目把 SDK 那层剥掉，让你直接看到字节。
+
+**为什么它适合入门**
+
+| | |
+|---|---|
+| **没有魔法** | 不用 Spring、不用 LangChain4j、不用任何 Agent 框架。`AgentLoop` 核心就是一个 `while` 循环，整个类 200 行，从头到尾读得完 |
+| **没有依赖地狱** | 主代码零第三方依赖，一个 `mvn compile` 就跑起来。Mock 模式不联网、不花钱也能看完整链路 |
+| **每一层都能单独跑** | 21 个自检类、840+ 条断言，每个都对着一个具体问题。想搞懂 SSE 就只跑 `ChatStreamCheck`，不用启动整个应用 |
+| **错误都踩过一遍** | 代码注释里写的是"为什么这么写"，不是"这里做了什么"。比如为什么 `arguments` 是字符串套 JSON、为什么压缩要找安全切点 |
+| **能看到真实报文** | 启动加 `--trace`（或会话里输入 `/trace on`），请求和响应原样打到 stderr，对照代码看，比读十篇博客管用 |
+| **不是玩具** | 有审批沙箱、路径穿越防护、SSRF 拦截、会话持久化、上下文压缩。这些是"能真用"和"demo"的分界线 |
+
+**建议的读法**（大约一个周末）
+
+1. 先跑 `mvn -q exec:java`，用 Mock 模式跟它聊两句，看看工具是怎么被调起来的
+2. 读 `Message.java`，理解"对话"在网络上到底长什么样
+3. 读 `OpenAiChatModel.java`，看一个 HTTP 请求怎么组出来、怎么拆开
+4. 读 `SseStream.java`，搞懂流式为什么难
+5. 读 `AgentLoop.java`，就四步，但每一步都有坑
+6. 读 `Workspace.java`，理解为什么"给模型文件权限"是件危险的事
+
+读完这六个文件，你对 Agent 的理解会超过大部分只会调 SDK 的人。
+
+**如果你想动手改**
+
+- 加一个工具：实现 `Tool` 接口，注册到 `ToolRegistry`，五分钟的事
+- 换个模型：改 `application.properties` 里的 `base-url`，任何 OpenAI 兼容服务都行
+- 加个技能：在 `skills/` 下建个目录写 `SKILL.md`，不用改代码
+- 接外部系统：写个 `mcp.json`，MCP server 的工具自动变成 Agent 的工具
 
 ---
 
@@ -65,11 +108,15 @@ pureharness/
 │   │   ├── MockChatModel.java   不联网的假模型
 │   │   ├── RetryingChatModel.java 重试装饰器
 │   │   ├── ModelConfig.java     配置层
+│   │   ├── ModelCatalog.java    从网关 /v1/models 读上下文窗口
 │   │   ├── Trace.java           报文观察开关
 │   │   └── Wire.java            报文 Map 取值工具
 │   ├── web/                     ← Web 适配层（HttpServer + SSE + 审批回传）
 │   │   ├── WebMain.java         入口：mvn -Pweb
-│   │   └── WebServer.java       路由 / SSE / 静态资源
+│   │   ├── WebServer.java       路由 / SSE / 静态资源
+│   │   ├── ProjectContext.java  一个项目的 Workspace + MCP + Skills + 记忆
+│   │   ├── SessionRuntime.java  会话运行时（循环 + 工具 + 压缩）
+│   │   └── WebPrompts.java      system 提示拼装
 │   ├── core/                    ← Agent 骨架
 │       ├── AgentLoop.java       ★ 那个循环
 │       ├── Tool.java            工具接口
@@ -86,6 +133,10 @@ pureharness/
 │       ├── ApprovalMode.java    三档：确认 / 自主 / 完全
 │       ├── Risk.java            工具风险等级
 │       ├── ContextReport.java   上下文拆解（六类资产 / 缓存 / 轮次）
+│       ├── Project.java         一个项目 = 根目录 + 名字
+│       ├── ProjectStore.java    项目表（~/.pureharness/projects.json）
+│       ├── ProjectMemory.java   项目规则（AGENTS.md / AGENTS.local.md）
+│       ├── TodoItem.java        计划清单里的一条
 │       ├── skills/              ← Skills：渐进式披露
 │       │   ├── Skill.java       一个技能（L1 元数据 + L2 正文）
 │       │   ├── SkillRegistry.java 扫描、manifest、按需读正文/附件
@@ -102,6 +153,8 @@ pureharness/
 │           ├── FsEditTool.java       精确替换（唯一匹配才动手）
 │           ├── WebFetchTool.java     抓网页转正文（防 SSRF，限大小）
 │           ├── RunCommandTool.java   跑只读命令（白名单 + 不走 shell）
+│           ├── TodoTool.java         维护计划清单（整体替换，幂等）
+│           ├── RetryingTool.java     只读网络工具的重试装饰器
 │           └── SubAgentTool.java     派子代理（独立上下文，只读，不可递归）
 │   └── mcp/                     ← MCP：把外部系统接进来
 │       ├── McpClient.java        JSON-RPC 2.0 + 握手 + 超时 + 分页
@@ -112,12 +165,12 @@ pureharness/
 │       ├── McpMetaTool.java      resources / prompts / lazy 元工具
 │       ├── ModelSamplingHandler.java sampling：server 反向调模型
 │       └── McpManager.java       配置、连接、注册、刷新、状态
-├── src/test/java/               17 个自检，全部零依赖、不联网
+├── src/test/java/               21 个自检，全部零依赖、不联网
 ├── web/                         Vite + React 19 前端工作台
-├── docs/                        九篇教程 + Web UI 设计
+├── docs/                        九篇教程 + Web UI 设计 + 路线图
 ├── skills/                      示例技能包（code-review / report）
 ├── mcp.json.example             MCP 配置模板
-└── .github/workflows/ci.yml     push 自动跑完 17 个自检
+└── .github/workflows/ci.yml     push 自动跑完 21 个自检
 ```
 
 ---
@@ -196,7 +249,7 @@ mvn -q -Pweb compile exec:java
 本次运行   2879  （输入 2794 / 输出 85）
 ```
 
-**差的那 2500 多 token 全是工具定义。** 10 个工具的 schema 每轮都随请求发一遍，
+**差的那 2500 多 token 全是工具定义。** 十几个工具的 schema 每轮都随请求发一遍，
 这才是 prompt 的大头。所以"精简工具描述"比"压缩历史"见效更快。
 
 ---
@@ -253,7 +306,55 @@ triggers: [review, 评审, 检查设计]
 
 `skill_view` 只返回正文 + 附件清单；正文说“读 references/checklist.md”时，模型才调 `skill_read`。路径锁在技能目录内，不能读 `../../.ssh/id_rsa`。
 
+**技能和 MCP 都分两层：全局 + 项目**
+
+| 层 | 技能目录 | MCP 配置 | 作用域 |
+|---|---|---|---|
+| 全局 | `~/.pureharness/skills/` | `~/.pureharness/mcp.json` | 所有项目共享 |
+| 项目 | `<project>/skills/` | `<project>/mcp.json` | 只在这个项目生效 |
+
+先扫全局、再扫项目，**同名以项目为准**。所以一条通用技能写一次就够所有项目用；
+某个项目想改规则，放个同名技能就能覆盖，不用改名。
+
 CLI `/skills` 查看清单，详细原理见 [09 · Skills](docs/09-skills.md)。
+
+---
+
+## 项目空间
+
+侧边栏是 Codex 式的项目树：项目分组、会话嵌在项目下面，最后还有一个「对话」区放不属于任何项目的会话。
+
+```
+项目                      3
+▾ 📁 chatbi-agent        3
+    拉取项目进度          4h
+    熟悉项目并梳理待办     6d
+▾ 📁 pureharness         2
+    项目中工具调用多模式    17m
+💬 对话                   ＋
+    随便聊聊               刚刚
+────────────────────────
+＋ 添加项目            3 / 9
+```
+
+每个项目有自己的根目录，`Workspace` 拿它当沙箱边界，`skills/`、`mcp.json`、
+`AGENTS.md` 都从它派生。切项目 = 换一套工作区，会话列表也跟着换。
+
+项目表存在 `~/.pureharness/projects.json`，一个文件同时记 `activeProjectId` 和项目列表，
+避免两个文件不同步。会话只在自己那个项目的列表里出现，`GET /api/sessions` 按项目过滤。
+
+**项目规则 `AGENTS.md`**
+
+项目根目录放 `AGENTS.md`（或 `AGENTS.local.md`，后者优先且应该进 `.gitignore`），
+内容会追加到 system prompt。写"用什么包管理器""测试怎么跑""哪些目录别碰"这类每个会话都要用的规矩。
+
+- 限 32KB，超了截断——它每轮都进 prompt，不截断会被一个大文件搞贵
+- 每次发消息前重读，改完不用重启
+
+**计划清单**
+
+模型可以自己调 `todo` 工具维护任务清单，状态是 `pending / in_progress / done`。
+右侧信号面板显示进度条和分组，跑任务时能直接看到走到哪一步了。
 
 ---
 
@@ -412,16 +513,20 @@ java -cp "$CP" cn.codez.pureharness.core.CompactorCheck     # token 估算 / 安
 java -cp "$CP" cn.codez.pureharness.core.SessionCheck       # 会话落盘往返 / 排序 / 连续失败截断
 java -cp "$CP" cn.codez.pureharness.core.SubAgentCheck      # 上下文隔离 / 写权限 / 不可递归
 java -cp "$CP" cn.codez.pureharness.core.ApprovalCheck      # 审批 / 拒绝 / ALWAYS / 子代理 / 三档模式
-java -cp "$CP" cn.codez.pureharness.web.WebCheck           # Web：配置 / 会话 / SSE / 审批回传
+java -cp "$CP" cn.codez.pureharness.core.ToolRetryCheck     # 工具级重试：超时 / 429 / 5xx / 不重试写操作
+java -cp "$CP" cn.codez.pureharness.core.ProjectCheck       # 项目：建 / 切 / 持久化 / 会话隔离
+java -cp "$CP" cn.codez.pureharness.core.Phase34Check       # 技能热加载 / MCP 重连 / 记忆 / TODO / 用量
+java -cp "$CP" cn.codez.pureharness.core.skills.SharedConfigCheck # 全局 + 项目两层：共享 / 覆盖 / 隔离
+java -cp "$CP" cn.codez.pureharness.web.WebCheck           # Web：配置 / 会话 / SSE / 审批回传 / 项目树
 ```
 
-17 个自检，340+ 条断言。CI 里每次 push 都会跑一遍。
+21 个自检，840+ 条断言。CI 里每次 push 都会跑一遍。
 
 ---
 
 ## 教程
 
-`docs/` 下有九篇，从"一条消息长什么样"一路讲到"那个循环"、MCP、Skills 和上下文拆解：
+`docs/` 下有十篇，从"一条消息长什么样"一路讲到"那个循环"、MCP、Skills 和上下文拆解：
 
 | 篇 | 讲什么 |
 |---|---|
