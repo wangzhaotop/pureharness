@@ -7,3 +7,5 @@ target/
 .vscode/
 .DS_Store
 application.properties
+web/node_modules/
+web/.shots/

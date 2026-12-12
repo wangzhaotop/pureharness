@@ -1,0 +1,173 @@
+{
+	"version": 1,
+	"mode": "app",
+	"input": {
+		"brief": "A precision-instrument web console for a hand-built LLM agent: conversation, live tool calls, approval gates and session history in one calm workspace.",
+		"screens": [
+			"主对话工作台",
+			"审批确认状态",
+			"空状态与示例任务",
+			"移动端对话"
+		],
+		"keep": [],
+		"avoid": [],
+		"product": "desktop"
+	},
+	"seed": 1586461391,
+	"at": "2026-12-11T14:33:36.020Z",
+	"options": [
+		"obsidian-instrument",
+		"paper-ledger",
+		"signal-console"
+	],
+	"choice": {
+		"proposalId": "obsidian-instrument"
+	},
+	"allow": [
+		"tell-mono",
+		"tell-gradient",
+		"tell-shadow",
+		"tell-gradient-text",
+		"tell-glass"
+	],
+	"intent": {
+		"stated": {
+			"mood": "精密仪器台，石墨黑与黄铜色，克制但高级，不是通用后台模板",
+			"colour": "石墨黑、黄铜色",
+			"emphasis": "对话与工具调用过程",
+			"brand": "pureharness",
+			"boldness": "expressive",
+			"preferences": [
+				{
+					"question": "主界面的视觉方向定哪一版？",
+					"answer": "黑曜石仪表台（深石墨底 + 黄铜信号色，Loop 脊柱）"
+				}
+			]
+		},
+		"questions": [],
+		"answers": null
+	},
+	"obvious": "Indigo (#4F46E5) on white cards over #F7F8FA, Inter, centered 720px chat column with a conventional left sidebar, rounded message bubbles, generic floating card for each tool call, a centered modal for approvals. This is the default agent-chat template I would produce by habit.",
+	"proposals": [
+		{
+			"id": "obsidian-instrument",
+			"name": "黑曜石仪表台",
+			"idea": "On these screens, the AgentLoop's four-step cycle becomes the physical spine of the page: every assistant turn hangs off one brass vertical rule with round, tool, result and approval nodes, so the harness's one unique structure becomes the navigation.",
+			"departs": "Instead of white cards on grey, the conversation sits on a warm graphite chassis; user messages are compact bone-coloured plates, assistant answers are open typography, and tool calls are instrument readouts clipped to the loop spine. No bubble for every message, no modal for approval.",
+			"theme": "dark",
+			"colours": {
+				"ground": "#0c0d0f",
+				"panel": "#141619",
+				"text": "#ece8df",
+				"muted": "#8b929b",
+				"accent": "#c9a45a",
+				"onAccent": "#17130b",
+				"extra": {
+					"line": "#262a30",
+					"raised": "#1b1e23",
+					"success": "#6faf8e",
+					"danger": "#c96a5b"
+				}
+			},
+			"type": {
+				"display": "Bricolage Grotesque",
+				"text": "IBM Plex Sans",
+				"class": "grotesk-tight"
+			},
+			"layout": "264px session ledger on the left, 760px reading column in the centre, and a 300px collapsible run inspector on the far right for telemetry (token estimate, round count, compaction events). The composer is a floating brass-trimmed console at the bottom. On narrow widths the inspector folds into the header and the sidebar becomes a drawer.",
+			"radius": 10,
+			"shell": "sidebar",
+			"breaks": "",
+			"devices": [
+				{
+					"device": "mono",
+					"reason": "Tool arguments, token counts and elapsed milliseconds are telemetry: tabular mono keeps columns aligned and makes the loop legible."
+				},
+				{
+					"device": "texture",
+					"reason": "A barely visible grain across the graphite ground gives the console the weight of a machined object instead of a flat dashboard."
+				}
+			]
+		},
+		{
+			"id": "paper-ledger",
+			"name": "实验室台账",
+			"idea": "On these screens, the saved session files and the trace of every round become a bound laboratory ledger: a dated margin column holds session entries, while each assistant turn reads like a printed experiment record with tool results as margin annotations.",
+			"departs": "A light, warm paper surface instead of dark chat UI; serif display and hairline rules instead of bubbles and cards; the session list is a book's table of contents, not a sidebar menu.",
+			"theme": "light",
+			"colours": {
+				"ground": "#efede6",
+				"panel": "#e6e2d7",
+				"text": "#1e241f",
+				"muted": "#5f655c",
+				"accent": "#1f5c43",
+				"onAccent": "#f4f1ea",
+				"extra": {
+					"line": "#c9c3b5",
+					"raised": "#f6f3ec",
+					"danger": "#a34a3a"
+				}
+			},
+			"type": {
+				"display": "Newsreader",
+				"text": "IBM Plex Sans",
+				"class": "serif-light-large"
+			},
+			"layout": "300px contents column (sessions grouped by day, with real timestamps and message counts) beside a 720px notebook column. Tool calls sit in a narrow right margin as numbered annotations connected to the prose by a hairline; approval appears as a stamping block at the bottom of the page. Collapses to a single reading column on mobile with a top session picker.",
+			"radius": 3,
+			"shell": "split",
+			"breaks": "",
+			"devices": [
+				{
+					"device": "tracked-caps",
+					"reason": "Small tracked capitals are the ledger's printed column heads and date stamps, carrying metadata without boxes."
+				},
+				{
+					"device": "texture",
+					"reason": "Paper grain and a faint ruled baseline make the surface feel like a physical lab notebook rather than a white admin page."
+				}
+			]
+		},
+		{
+			"id": "signal-console",
+			"name": "信号台",
+			"idea": "On these screens, the raw event stream — every delta, tool call and compaction — becomes a flight-recorder tape: a live right-hand column prints each event with a timestamp while the conversation stays clean on the left, making the harness's observability ritual visible.",
+			"departs": "A near-white control-room sheet with hard right angles and signal-red markers instead of soft rounded cards; the event tape is always present as a second readable surface, not hidden in a developer drawer.",
+			"theme": "light",
+			"colours": {
+				"ground": "#fafaf7",
+				"panel": "#f0f0eb",
+				"text": "#101214",
+				"muted": "#6c7178",
+				"accent": "#d3381f",
+				"onAccent": "#ffffff",
+				"extra": {
+					"line": "#d8d8d0",
+					"raised": "#ffffff",
+					"success": "#2e7d5b",
+					"danger": "#d3381f"
+				}
+			},
+			"type": {
+				"display": "IBM Plex Mono",
+				"text": "IBM Plex Sans",
+				"class": "mono"
+			},
+			"layout": "44px full-width status strip on top (model, session id, approval mode, token gauge), 720px conversation on the left and a 340px event tape on the right that auto-scrolls during a run. Approval interrupts as a red-edged strip across the composer, not a modal. On mobile the tape becomes a slide-up sheet triggered by a live event counter.",
+			"radius": 0,
+			"shell": "topbar",
+			"breaks": "",
+			"devices": [
+				{
+					"device": "mono",
+					"reason": "The whole console is a measuring instrument; mono headings and timestamps make the event tape read like a real recording."
+				},
+				{
+					"device": "tracked-caps",
+					"reason": "Status strip labels use tracked capitals like panel legends on industrial equipment."
+				}
+			]
+		}
+	],
+	"redraws": []
+}

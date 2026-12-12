@@ -1,0 +1,72 @@
+{
+	"version": 1,
+	"type": "vetta-design",
+	"canvas": {
+		"x": -4511,
+		"y": 1266,
+		"zoom": 1
+	},
+	"frames": [
+		{
+			"id": "approval",
+			"file": "frames/approval.tsx",
+			"x": 1520,
+			"y": 0,
+			"width": 1440,
+			"height": 900,
+			"title": "浅色审批状态",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "浅色审批状态"
+			}
+		},
+		{
+			"id": "empty",
+			"file": "frames/empty.tsx",
+			"x": 3040,
+			"y": 0,
+			"width": 1440,
+			"height": 900,
+			"title": "浅色光轨空状态",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "浅色光轨空状态"
+			}
+		},
+		{
+			"id": "index",
+			"file": "frames/index.tsx",
+			"x": -63,
+			"y": 61,
+			"width": 1440,
+			"height": 900,
+			"title": "浅色主对话工作台",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "浅色主对话工作台"
+			}
+		},
+		{
+			"id": "mobile",
+			"file": "frames/mobile.tsx",
+			"x": 4560,
+			"y": 0,
+			"width": 390,
+			"height": 844,
+			"title": "浅色移动端",
+			"meta": {
+				"width": 390,
+				"height": 844,
+				"title": "浅色移动端"
+			}
+		}
+	],
+	"defaultFrameSize": {
+		"width": 1440,
+		"height": 900
+	},
+	"interactionMode": "desktop"
+}

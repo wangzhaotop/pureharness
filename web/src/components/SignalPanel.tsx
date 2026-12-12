@@ -1,0 +1,124 @@
+import { Activity } from "lucide-react";
+import type { AssistantTurn } from "../types";
+import { formatClock, formatElapsed, summarizeTool } from "../lib";
+
+interface SignalPanelProps {
+  tokenEstimate: number;
+  threshold: number;
+  sessionId: string | null;
+  activeTurn: AssistantTurn | null;
+  now: number;
+}
+
+function EventRow({
+  time,
+  text,
+  tone = "muted",
+}: {
+  time: string;
+  text: string;
+  tone?: "muted" | "live" | "success" | "danger";
+}) {
+  return (
+    <div className={`signal-event tone-${tone}`}>
+      <span className="signal-event-dot" />
+      <div>
+        <div className="signal-event-time mono">{time}</div>
+        <div className="signal-event-text">{text}</div>
+      </div>
+    </div>
+  );
+}
+
+export function SignalPanel({ tokenEstimate, threshold, sessionId, activeTurn, now }: SignalPanelProps) {
+  const percent = threshold > 0 ? Math.min(100, Math.round((tokenEstimate / threshold) * 100)) : 0;
+  const live = activeTurn?.status === "streaming" || activeTurn?.status === "waiting";
+  const waiting = activeTurn?.status === "waiting";
+  const elapsed = activeTurn?.startedAt ? now - activeTurn.startedAt : 0;
+
+  return (
+    <aside className="signal-panel">
+      <div className="signal-head">
+        <div className="signal-title">
+          <span className={`status-dot ${live ? "is-live" : ""}`} />
+          信号面板
+        </div>
+        <span className="signal-state mono">{live ? (waiting ? "HELD" : "LIVE") : "STANDBY"}</span>
+      </div>
+
+      <div className="signal-body">
+        <div className="signal-summary">
+          <div
+            className="token-ring"
+            style={{
+              background: `conic-gradient(var(--primary) 0deg ${percent * 3.6}deg, var(--raised) ${percent * 3.6}deg 360deg)`,
+            }}
+          >
+            <div className="token-ring-inner">
+              <strong>{percent}%</strong>
+              <span className="mono">context</span>
+            </div>
+          </div>
+          <div className="signal-status">
+            <div className="signal-status-title">
+              {waiting ? "等待批准" : activeTurn?.status === "streaming" ? "正在执行" : activeTurn ? "已就绪" : "还没有运行"}
+            </div>
+            <div className="signal-status-meta mono">
+              {activeTurn ? activeTurn.startedAt > 0 ? `${formatElapsed(elapsed)} · 第 ${activeTurn.round} 轮` : `历史会话 · 第 ${activeTurn.round} 轮` : "等待第一条任务"}
+            </div>
+            <div className="signal-status-note">
+              {waiting
+                ? "模型停在审批之前，批准后会继续同一条历史。"
+                : activeTurn?.status === "streaming"
+                  ? "工具结果回来后，回答会继续流式生成。"
+                  : "轮次、工具调用和 token 会在这里形成连续记录。"}
+            </div>
+          </div>
+        </div>
+
+        <div className="signal-token-line">
+          <span className="muted">上下文估算</span>
+          <span className="mono">
+            {Math.round(tokenEstimate).toLocaleString("en-US")} / {Math.round(threshold).toLocaleString("en-US")}
+          </span>
+        </div>
+
+        <div className="signal-events">
+          <div className="signal-events-head">
+            <span>事件轨</span>
+            <span className="mono">{activeTurn ? activeTurn.tools.length + activeTurn.events.length : 0} events</span>
+          </div>
+          {activeTurn ? (
+            <>
+              {activeTurn.tools.map((tool) => (
+                <EventRow
+                  key={tool.id}
+                  time={tool.startedAt ? formatClock(tool.startedAt) : "历史"}
+                  text={`${tool.name} ${tool.status === "running" ? "运行中" : summarizeTool(tool)}`}
+                  tone={tool.status === "running" ? "live" : tool.status === "error" ? "danger" : "success"}
+                />
+              ))}
+              {activeTurn.events.map((event, index) => (
+                <EventRow key={`event-${index}`} time="系统" text={event.text} tone="muted" />
+              ))}
+              {activeTurn.tools.length === 0 && activeTurn.events.length === 0 ? (
+                <EventRow time="--:--" text="等待模型响应" tone="live" />
+              ) : null}
+            </>
+          ) : (
+            <div className="signal-empty">
+              <Activity size={18} />
+              <span>还没有运行记录</span>
+              <p>发送第一条任务后，事件会实时出现在这里。</p>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="signal-foot">
+        <span>压缩阈值 {Math.round(threshold).toLocaleString("en-US")} · 保留最近 6 条</span>
+        <span className="mono">{sessionId ?? "no session"}</span>
+      </div>
+    </aside>
+  );
+}

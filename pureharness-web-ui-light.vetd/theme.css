@@ -1,0 +1,108 @@
+@import "@fontsource-variable/league-spartan";
+@import "@fontsource-variable/work-sans";
+
+@theme {
+	--color-surface: #f3f2ed;
+	--color-panel: #eae8e1;
+	--color-surface-foreground: #141517;
+	--color-muted: #5f6368;
+	--color-faint: #666a6f;
+	--color-primary: #2557ff;
+	--color-primary-foreground: #ffffff;
+	--color-line: #d8d4c9;
+	--color-raised: #ffffff;
+	--color-success: #0b7352;
+	--color-danger: #b83a27;
+	--color-bone: #17181a;
+	--color-bone-foreground: #f7f5ee;
+	--color-approval-surface: #eef2ff;
+	--radius-card: 8px;
+	--font-display: "League Spartan Variable", "PingFang SC", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif;
+	--font-sans: "Work Sans Variable", "PingFang SC", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif;
+}
+
+@keyframes ph-breathe {
+	0%, 100% { opacity: 1; }
+	50% { opacity: 0.3; }
+}
+
+@keyframes ph-scan {
+	0% { transform: translateX(-100%); }
+	100% { transform: translateX(340%); }
+}
+
+@keyframes ph-caret {
+	0%, 49% { opacity: 1; }
+	50%, 100% { opacity: 0; }
+}
+
+@keyframes ph-rail {
+	0% { transform: translateY(-140%); opacity: 0; }
+	18% { opacity: 1; }
+	82% { opacity: 1; }
+	100% { transform: translateY(980%); opacity: 0; }
+}
+
+@keyframes ph-orbit {
+	to { transform: rotate(360deg); }
+}
+
+@keyframes ph-wave {
+	0%, 100% { transform: scaleY(0.35); }
+	50% { transform: scaleY(1); }
+}
+
+.animate-breathe {
+	animation: ph-breathe 2.4s ease-in-out infinite;
+}
+
+.animate-scan {
+	animation: ph-scan 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.animate-caret {
+	animation: ph-caret 1.1s steps(1, end) infinite;
+}
+
+.animate-rail {
+	animation: ph-rail 3.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.animate-orbit {
+	animation: ph-orbit 22s linear infinite;
+}
+
+.animate-wave {
+	animation: ph-wave 1.2s ease-in-out infinite;
+	transform-origin: bottom;
+}
+
+.ph-scroll {
+	scrollbar-width: thin;
+	scrollbar-color: #c4c0b5 transparent;
+}
+
+.ph-scroll::-webkit-scrollbar {
+	width: 8px;
+	height: 8px;
+}
+
+.ph-scroll::-webkit-scrollbar-thumb {
+	background: #c4c0b5;
+	border-radius: 999px;
+}
+
+.ph-grid {
+	background-image:
+		linear-gradient(to right, rgba(20, 21, 23, 0.045) 1px, transparent 1px),
+		linear-gradient(to bottom, rgba(20, 21, 23, 0.045) 1px, transparent 1px);
+	background-size: 32px 32px;
+}
+
+.ph-aura {
+	background: radial-gradient(58% 58% at 72% 18%, rgba(37, 87, 255, 0.12), transparent 68%);
+}
+
+.ph-grain {
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140' viewBox='0 0 140 140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
+}

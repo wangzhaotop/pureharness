@@ -1,0 +1,72 @@
+{
+	"version": 1,
+	"type": "vetta-design",
+	"canvas": {
+		"x": 25,
+		"y": 91,
+		"zoom": 1
+	},
+	"frames": [
+		{
+			"id": "approval",
+			"file": "frames/approval.tsx",
+			"x": 0,
+			"y": 0,
+			"width": 1440,
+			"height": 900,
+			"title": "审批确认状态",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "审批确认状态"
+			}
+		},
+		{
+			"id": "empty",
+			"file": "frames/empty.tsx",
+			"x": 1520,
+			"y": 0,
+			"width": 1440,
+			"height": 900,
+			"title": "空状态与示例任务",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "空状态与示例任务"
+			}
+		},
+		{
+			"id": "index",
+			"file": "frames/index.tsx",
+			"x": 3040,
+			"y": 0,
+			"width": 1440,
+			"height": 900,
+			"title": "主对话工作台",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "主对话工作台"
+			}
+		},
+		{
+			"id": "mobile",
+			"file": "frames/mobile.tsx",
+			"x": 4560,
+			"y": 0,
+			"width": 390,
+			"height": 844,
+			"title": "移动端对话",
+			"meta": {
+				"width": 390,
+				"height": 844,
+				"title": "移动端对话"
+			}
+		}
+	],
+	"defaultFrameSize": {
+		"width": 1440,
+		"height": 900
+	},
+	"interactionMode": "desktop"
+}

@@ -1,0 +1,193 @@
+{
+	"version": 1,
+	"mode": "app",
+	"input": {
+		"brief": "A light, electric variant of the pureharness agent console: porcelain surface, cobalt signal, live loop rail, tool telemetry and approval gates in one bright workspace.",
+		"screens": [
+			"浅色主对话工作台",
+			"浅色审批状态",
+			"浅色光轨空状态",
+			"浅色移动端"
+		],
+		"keep": [],
+		"avoid": [],
+		"product": "desktop"
+	},
+	"seed": 1468632182,
+	"at": "2026-12-11T14:52:12.555Z",
+	"options": [
+		"moonstone-lightrail",
+		"solar-porcelain",
+		"chrome-signal"
+	],
+	"choice": {
+		"proposalId": "moonstone-lightrail"
+	},
+	"allow": [
+		"tell-gradient",
+		"tell-gradient-text",
+		"tell-mono",
+		"tell-glass",
+		"tell-shadow",
+		"tell-font-count",
+		"tell-micro-label"
+	],
+	"intent": {
+		"stated": {
+			"mood": "月白瓷面与电光蓝，精密仪器但更未来、更炫酷",
+			"colour": "月白、电光蓝、墨黑",
+			"emphasis": "对话与工具调用过程",
+			"brand": "pureharness",
+			"boldness": "bold",
+			"preferences": [
+				{
+					"question": "浅色版想往哪个方向做？",
+					"answer": "月白光轨：月白瓷面 + 电光蓝，保留 Loop 光轨，但更有未来感与动效"
+				}
+			]
+		},
+		"questions": [],
+		"answers": null
+	},
+	"obvious": "White cards on #F7F8FA, indigo #4F46E5, Inter, centered chat with a grey sidebar and soft bubbles. This is the default light agent-chat template.",
+	"proposals": [
+		{
+			"id": "moonstone-lightrail",
+			"name": "月白光轨",
+			"idea": "On these screens, the AgentLoop's round/tool cycle becomes a live light rail: a cobalt pulse travels down the loop spine, lights each tool node as it executes, and lands in a circular context gauge — the harness's process becomes a piece of kinetic instrumentation.",
+			"departs": "Instead of a quiet light dashboard, the page is a porcelain control surface with a faint technical grid, a cobalt signal rail and one dramatic orbit diagram in the empty state. The assistant stays open typography; the user message becomes a dark ink plate, so the light theme still has one strong dark object.",
+			"theme": "light",
+			"colours": {
+				"ground": "#f3f2ed",
+				"panel": "#eae8e1",
+				"text": "#141517",
+				"muted": "#5f6368",
+				"accent": "#2557ff",
+				"onAccent": "#ffffff",
+				"extra": {
+					"line": "#d8d4c9",
+					"raised": "#ffffff",
+					"success": "#0e8a63",
+					"danger": "#d3452f",
+					"bone": "#17181a",
+					"bone-foreground": "#f7f5ee",
+					"approval-surface": "#eef2ff"
+				}
+			},
+			"type": {
+				"display": "League Spartan",
+				"text": "Work Sans",
+				"class": "geometric"
+			},
+			"layout": "248px stone session rail, 780px reading column, 320px signal panel with a conic token ring and event trace. A 56px mission header carries the title, live state and round/time in one line. Empty state splits into a large orbit diagram on the right and copy + starter tasks on the left. Mobile collapses to one column with a bottom telemetry strip.",
+			"radius": 8,
+			"shell": "sidebar",
+			"breaks": "The light theme keeps one large near-black object — the user message plate — instead of tinting every surface. This breaks the usual all-white light-app softness and gives the conversation a clear before/after rhythm.",
+			"devices": [
+				{
+					"device": "gradient",
+					"reason": "The loop rail is a cobalt signal path: one soft glow behind the active node and a traveling pulse down the spine, so the eye can follow execution without extra chrome."
+				},
+				{
+					"device": "mono",
+					"reason": "Round, latency, token and tool data are telemetry; tabular mono on the signal panel and tool cards keeps the instrument readable."
+				},
+				{
+					"device": "glass",
+					"reason": "Only the floating composer is frosted porcelain with a cobalt edge; it is the one control that sits above the page and should feel like a physical console key."
+				}
+			]
+		},
+		{
+			"id": "solar-porcelain",
+			"name": "白昼信号",
+			"idea": "On these screens, the agent's approval gates become editorial stamps on a bright porcelain sheet: each risky tool request is a full-width vermilion-stamped block with a visible diff, while the conversation reads like a live technical dispatch.",
+			"departs": "No cool blue: a warm white surface with vermilion signal blocks, a serif display face and hard 3px rules. The layout is a single long editorial column with a narrow left index, not a three-panel console.",
+			"theme": "light",
+			"colours": {
+				"ground": "#faf7f0",
+				"panel": "#f1ece1",
+				"text": "#1b1916",
+				"muted": "#6a645a",
+				"accent": "#d93b1f",
+				"onAccent": "#ffffff",
+				"extra": {
+					"line": "#d9d1c2",
+					"raised": "#fffdf8",
+					"success": "#2f7355",
+					"danger": "#d93b1f",
+					"bone": "#1b1916",
+					"bone-foreground": "#faf7f0",
+					"approval-surface": "#fff0ea"
+				}
+			},
+			"type": {
+				"display": "Bodoni Moda",
+				"text": "Jost",
+				"class": "serif-display"
+			},
+			"layout": "220px index column + 860px dispatch column; approval cards are full-width rubber-stamp blocks; right rail absent, telemetry runs as a thin line under the header. Mobile is a single column with a sticky dispatch header.",
+			"radius": 2,
+			"shell": "split",
+			"breaks": "A full-bleed vermilion approval block interrupts the editorial column — the one place where a live risk signal is allowed to tear the page open.",
+			"devices": [
+				{
+					"device": "tracked-caps",
+					"reason": "Editorial dispatch labels and approval stamps use small tracked capitals, matching the printed-page idea without decorating every section."
+				},
+				{
+					"device": "shadow",
+					"reason": "Approval cards sit above the dispatch sheet with a hard offset shadow, like a stamp pressed onto paper; no other card casts one."
+				}
+			]
+		},
+		{
+			"id": "chrome-signal",
+			"name": "铬银信号",
+			"idea": "On these screens, the harness becomes a chrome-and-acid terminal: a mirror-polished silver frame around a black conversation core, with acid-lime signal ticks marking every tool result and a persistent oscilloscope strip along the bottom.",
+			"departs": "A metallic silver exterior instead of white, a black inset reading surface, acid lime instead of cobalt, and a bottom oscilloscope strip that makes the stream visible at all times. The chat lives inside a machined bezel, not on a flat page.",
+			"theme": "light",
+			"colours": {
+				"ground": "#d9dad6",
+				"panel": "#c9cbc6",
+				"text": "#0e0f0e",
+				"muted": "#5c605c",
+				"accent": "#c8f53a",
+				"onAccent": "#10120d",
+				"extra": {
+					"line": "#b4b6b0",
+					"raised": "#f1f2ee",
+					"success": "#1b7f56",
+					"danger": "#c93a2a",
+					"bone": "#0e0f0e",
+					"bone-foreground": "#e8e9e4",
+					"approval-surface": "#eaf7c6"
+				}
+			},
+			"type": {
+				"display": "IBM Plex Mono",
+				"text": "Work Sans",
+				"class": "mono"
+			},
+			"layout": "64px icon rail, 820px black inset chat surface floating inside a silver 8px frame, 280px oscilloscope/event strip along the bottom rather than the right. Approval is a full-width lime-edged bar. Mobile fills the frame edge-to-edge.",
+			"radius": 0,
+			"shell": "rail",
+			"breaks": "The conversation is a black inset inside a silver frame — an inverted object that breaks the light-page assumption and makes the chat feel like a powered-on instrument.",
+			"devices": [
+				{
+					"device": "glass",
+					"reason": "The black chat surface is inset behind a brushed-silver glass bezel, giving the console the physical depth of a piece of hardware."
+				},
+				{
+					"device": "mono",
+					"reason": "The entire outer shell is a measuring instrument; mono headings, ticks and timestamps turn the screen into a signal recorder."
+				},
+				{
+					"device": "gradient",
+					"reason": "The bottom oscilloscope strip uses a lime-to-transparent trace to show streaming activity without adding another panel."
+				}
+			]
+		}
+	],
+	"redraws": []
+}

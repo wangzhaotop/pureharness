@@ -7,7 +7,7 @@
 **不引用任何 LLM 官方 SDK**，从 `java.net.http.HttpClient` 开始写，把"一次对话"拆到字节级别看清。
 
 ```
-36 个类 · 4464 行主代码 · 2250 行自检 · 零 LLM 依赖
+44 个类 · 5341 行主代码 · 2438 行自检 · 零 LLM 依赖
 ```
 
 8 个工具：查时间、四则运算、读文件、找文件、搜内容、写文件、跑只读命令，以及**派子代理调研**。
@@ -66,6 +66,9 @@ pureharness/
 │   │   ├── ModelConfig.java     配置层
 │   │   ├── Trace.java           报文观察开关
 │   │   └── Wire.java            报文 Map 取值工具
+│   ├── web/                     ← Web 适配层（HttpServer + SSE + 审批回传）
+│   │   ├── WebMain.java         入口：mvn -Pweb
+│   │   └── WebServer.java       路由 / SSE / 静态资源
 │   └── core/                    ← Agent 骨架
 │       ├── AgentLoop.java       ★ 那个循环
 │       ├── Tool.java            工具接口
@@ -90,9 +93,10 @@ pureharness/
 │           ├── FsWriteTool.java      写文件
 │           ├── RunCommandTool.java   跑只读命令（白名单 + 不走 shell）
 │           └── SubAgentTool.java     派子代理（独立上下文，只读，不可递归）
-├── src/test/java/               12 个自检，全部零依赖、不联网
-├── docs/                        六篇教程（从消息格式到那个循环）
-└── .github/workflows/ci.yml     push 自动跑完 10 个自检
+├── src/test/java/               13 个自检，全部零依赖、不联网
+├── web/                         Vite + React 19 前端工作台
+├── docs/                        六篇教程 + Web UI 设计
+└── .github/workflows/ci.yml     push 自动跑完 13 个自检
 ```
 
 ---
@@ -136,6 +140,25 @@ export PUREHARNESS_COMPACT_KEEP=4
 
 阈值调低就能快速看到压缩效果（终端会打 `⚠ 上下文压缩：10 条 → 7 条`），
 但也更容易撞上抖动——所以 `shouldCompact` 里有个防抖条件。
+
+---
+
+## Web 工作台
+
+前端在 `web/`，构建产物由 Maven 打进 jar 的 `resources/web`；后端是 JDK 自带 `HttpServer` + SSE，不引入 Spring。
+
+```bash
+cd web
+npm install
+npm run build
+cd ..
+mvn -q -Pweb compile exec:java
+# 打开 http://localhost:7860
+```
+
+端口可用 `PUREHARNESS_WEB_PORT=8080` 或 `-Dpureharness.web.port=8080` 改。
+页面左下角可以切换深色 / 浅色；审批档位可在输入台左侧循环切换。
+品牌图标（favicon / Apple Touch / PWA）在 `web/public/`，源文件是 `favicon.svg`。
 
 ---
 
@@ -267,9 +290,10 @@ java -cp "$CP" cn.codez.pureharness.core.CompactorCheck     # token 估算 / 安
 java -cp "$CP" cn.codez.pureharness.core.SessionCheck       # 会话落盘往返 / 排序 / 连续失败截断
 java -cp "$CP" cn.codez.pureharness.core.SubAgentCheck      # 上下文隔离 / 写权限 / 不可递归
 java -cp "$CP" cn.codez.pureharness.core.ApprovalCheck      # 审批 / 拒绝 / ALWAYS / 子代理 / 三档模式
+java -cp "$CP" cn.codez.pureharness.web.WebCheck           # Web：配置 / 会话 / SSE / 审批回传
 ```
 
-12 个自检，140+ 条断言。CI 里每次 push 都会跑一遍。
+13 个自检，150+ 条断言。CI 里每次 push 都会跑一遍。
 
 ---
 
@@ -285,6 +309,7 @@ java -cp "$CP" cn.codez.pureharness.core.ApprovalCheck      # 审批 / 拒绝 / 
 | [04 流式](docs/04-stream.md) | SSE 三规则、预读一条、`tool_calls` 分片聚合 |
 | [05 工具](docs/05-tools.md) | 沙箱、白名单、为什么白名单挡不住 shell 注入 |
 | [06 循环](docs/06-loop.md) | 那四步、压缩、以及压缩失败时该怎么办 |
+| [07 Web UI](docs/07-web-ui-design.md) | 「黑曜石仪表台」视觉规范：布局、组件状态、动效与最小实现顺序 |
 
 ---
 

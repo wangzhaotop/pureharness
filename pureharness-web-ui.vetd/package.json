@@ -1,0 +1,12 @@
+{
+	"name": "pureharness-web-ui",
+	"private": true,
+	"type": "module",
+	"dependencies": {
+		"@fontsource-variable/bricolage-grotesque": "^5.3.1",
+		"@fontsource-variable/ibm-plex-sans": "^5.3.1",
+		"react": "19.1.1",
+		"react-dom": "19.1.1",
+		"react-router": "^7.9.1"
+	}
+}
