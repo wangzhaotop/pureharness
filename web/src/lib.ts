@@ -81,6 +81,16 @@ export function historyToItems(messages: MessageWire[]): ChatItem[] {
         });
       }
       if (message.content) current.content += message.content;
+      // 一轮可能有多次模型调用（每次工具调用后都要再问一次），用量要累加
+      if (message.usage) {
+        current.usage = current.usage
+          ? {
+              promptTokens: current.usage.promptTokens + message.usage.promptTokens,
+              completionTokens: current.usage.completionTokens + message.usage.completionTokens,
+              totalTokens: current.usage.totalTokens + message.usage.totalTokens,
+            }
+          : { ...message.usage };
+      }
       continue;
     }
 

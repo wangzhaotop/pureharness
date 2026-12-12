@@ -74,7 +74,8 @@ public final class SessionCheck {
         session.history().add(Message.assistantToolCalls(List.of(
                 new ToolCall("call_a", "run_command", "{\"command\":\"wc -l src/*.java\"}"))));
         session.history().add(Message.tool("call_a", "1417 total"));
-        session.history().add(Message.assistant("一共 1417 行。"));
+        session.history().add(Message.assistant("一共 1417 行。")
+                .withUsage(new cn.codez.pureharness.llm.Usage(2794, 85, 2879)));
 
         store.save(session);
         check("文件落到了 <id>.json", Files.isRegularFile(root.resolve("20200101-000000.json")));
@@ -105,6 +106,15 @@ public final class SessionCheck {
         check("tool_call_id 没丢", "call_a".equals(tool.toolCallId()));
         check("tool 结果内容没丢", "1417 total".equals(tool.content()));
         check("assistant 的 tool_calls 还在", loaded.history().get(2).hasToolCalls());
+
+        // usage 是存盘时单独补的字段，不在协议里——读回来也要还在
+        Message withUsage = loaded.history().get(4);
+        System.out.println("   读回的 usage：" + withUsage.usage());
+        check("usage 存盘后还在", withUsage.usage() != null
+                && withUsage.usage().totalTokens() == 2879);
+        check("usage 不上协议（toWire 里没有 usage 键）",
+                !withUsage.toWire().containsKey("usage"));
+        check("其它消息没有 usage", loaded.history().get(3).usage() == null);
 
         try {
             store.load("20991231-235959");

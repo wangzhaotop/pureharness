@@ -17,7 +17,28 @@ import java.util.Map;
  * @version 1.0
  * @since 2026-12-07
  */
-public record Message(String role, String content, List<ToolCall> toolCalls, String toolCallId) {
+public record Message(String role, String content, List<ToolCall> toolCalls, String toolCallId,
+                      Usage usage) {
+
+    /**
+     * 四参构造：不带用量的消息。
+     * <p>
+     * 绝大多数消息都用这个——用量只有 assistant 那一条需要记。
+     */
+    public Message(String role, String content, List<ToolCall> toolCalls, String toolCallId) {
+        this(role, content, toolCalls, toolCallId, null);
+    }
+
+    /**
+     * 挂上本次调用的用量，返回新消息。
+     * <p>
+     * <b>usage 是观测字段，不上协议。</b>{@link #toWire()} 不会写它——
+     * 协议里没有这个位置，模型也不需要知道花了多少钱。
+     * 它只用于两件事：界面上显示"这次花了多少"，以及存盘后重新打开还能看到。
+     */
+    public Message withUsage(Usage usage) {
+        return new Message(role, content, toolCalls, toolCallId, usage);
+    }
 
     public static final String SYSTEM = "system";
     public static final String USER = "user";

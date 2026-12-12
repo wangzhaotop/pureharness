@@ -298,6 +298,15 @@ public final class WebServer {
             if (message.toolCallId() != null) {
                 item.put("toolCallId", message.toolCallId());
             }
+            // 历史会话也能看到"那次跑了多少"——usage 是存盘时单独补的，不是协议字段
+            Usage stored = message.usage();
+            if (stored != null && stored.isPresent()) {
+                Map<String, Object> u = new LinkedHashMap<>();
+                u.put("promptTokens", stored.promptTokens());
+                u.put("completionTokens", stored.completionTokens());
+                u.put("totalTokens", stored.totalTokens());
+                item.put("usage", u);
+            }
             messages.add(item);
         }
         out.put("messages", messages);

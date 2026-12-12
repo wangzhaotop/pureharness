@@ -33,6 +33,8 @@ export interface MessageWire {
   content: string;
   toolCalls?: ToolCallWire[];
   toolCallId?: string;
+  /** 存盘时单独补的用量，不是协议字段。老会话文件没有。 */
+  usage?: TokenUsage;
 }
 
 export interface SessionDetail extends SessionSummary {

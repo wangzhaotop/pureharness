@@ -176,7 +176,8 @@ public final class AgentLoop {
 
             // ===== 2. 模型的回复就是下一条历史消息 =====
             // 这一行是整个 Agent 的支点。想通它，后面全顺。
-            history.add(response.message());
+            // 顺手把这一轮的用量挂上去——它不上协议，只给人看（界面/存盘）
+            history.add(response.message().withUsage(response.usage()));
 
             // ===== 3. 不调工具 = 说完了，收工 =====
             if (!response.wantsTools()) {

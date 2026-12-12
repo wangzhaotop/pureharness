@@ -1,6 +1,7 @@
 package cn.codez.pureharness.core;
 
 import cn.codez.pureharness.llm.Message;
+import cn.codez.pureharness.llm.Usage;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -84,7 +85,18 @@ public final class SessionStore {
         wire.put("createdAt", session.createdAt());
         List<Map<String, Object>> messages = new ArrayList<>(session.history().size());
         for (Message message : session.history()) {
-            messages.add(message.toWire());
+            Map<String, Object> item = message.toWire();
+            // toWire() 是协议格式，不含 usage。存盘时单独补一份——
+            // 这样刷新页面还能看到"那次跑了多少 token"，而报文本身保持干净。
+            Usage usage = message.usage();
+            if (usage != null && usage.isPresent()) {
+                Map<String, Object> usageWire = new LinkedHashMap<>();
+                usageWire.put("prompt_tokens", usage.promptTokens());
+                usageWire.put("completion_tokens", usage.completionTokens());
+                usageWire.put("total_tokens", usage.totalTokens());
+                item.put("usage", usageWire);
+            }
+            messages.add(item);
         }
         wire.put("messages", messages);
 
@@ -195,6 +207,13 @@ public final class SessionStore {
                     Map<String, Object> messageWire = (Map<String, Object>) map;
                     Message message = Message.fromWire(messageWire);
                     if (message != null) {
+                        // 存盘时另存的 usage，读回来挂上（老文件没有这个字段，就是 null）
+                        Object rawUsage = messageWire.get("usage");
+                        if (rawUsage instanceof Map<?, ?> usageMap) {
+                            @SuppressWarnings("unchecked")
+                            Map<String, Object> usageWire = (Map<String, Object>) usageMap;
+                            message = message.withUsage(Usage.fromWire(usageWire));
+                        }
                         history.add(message);
                     }
                 }
